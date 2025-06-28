@@ -1,0 +1,15 @@
+const router = require('express').Router();
+const ctrl = require('../controllers/user.controller');
+const { verifyAdmin } = require('../middleware/auth');
+
+// Rutas públicas para clientes
+router.post('/', ctrl.create);
+router.get('/code/:dni', ctrl.getCodeByDni);
+
+// Rutas protegidas para admin
+router.get('/', verifyAdmin, ctrl.findAll);
+router.get('/:id', verifyAdmin, ctrl.findOne);
+router.put('/:id', verifyAdmin, ctrl.update);
+router.delete('/:id', verifyAdmin, ctrl.remove);
+
+module.exports = router;
