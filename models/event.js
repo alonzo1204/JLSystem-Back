@@ -3,7 +3,7 @@ const sequelize = require("../db/connection");
 
 const Event = sequelize.define("Event", {
   eventCode: {
-    type: DataTypes.STRING(10),
+    type: DataTypes.STRING(20),
     unique: true,
     allowNull: false,
     defaultValue: () =>
