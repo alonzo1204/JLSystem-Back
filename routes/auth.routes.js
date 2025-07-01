@@ -16,7 +16,7 @@ router.post("/login", async (req, res) => {
       { id: admin.id, role: admin.role, name: admin.name },
       process.env.JWT_SECRET,
       {
-        expiresIn: "2h",
+        expiresIn: "24h",
       }
     );
 

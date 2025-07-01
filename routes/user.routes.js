@@ -8,8 +8,8 @@ router.get('/code/:dni', ctrl.getCodeByDni);
 
 // Rutas protegidas para admin
 router.get('/', verifyAdmin, ctrl.findAll);
+router.get('/event/code/:code', verifyAdmin, ctrl.findUsersByEventCode);
 router.get('/:id', verifyAdmin, ctrl.findOne);
 router.put('/:id', verifyAdmin, ctrl.update);
 router.delete('/:id', verifyAdmin, ctrl.remove);
-
 module.exports = router;

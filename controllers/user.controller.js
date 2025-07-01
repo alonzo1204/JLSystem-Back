@@ -4,7 +4,18 @@ const Event = require('../models/event');
 exports.create = async (req, res) => {
   try {
     const user = await User.create(req.body);
-    res.status(201).json(user);
+
+    // Obtener el eventCode del evento asociado
+    const event = await Event.findByPk(user.eventId, {
+      attributes: ['eventCode']
+    });
+
+    // Convertir el usuario a JSON plano
+    const plainUser = user.toJSON();
+    plainUser.eventCode = event?.eventCode;
+    delete plainUser.eventId; // Opcional: ocultar eventId si quieres aún más limpio
+
+    res.status(201).json(plainUser);
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
@@ -37,6 +48,24 @@ exports.getCodeByDni = async (req, res) => {
     const user = await User.findOne({ where: { dni } });
     if (!user) return res.status(404).json({ msg: 'User not found' });
     res.json({ code: user.code });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+};
+
+exports.findUsersByEventCode = async (req, res) => {
+  const { code } = req.params;
+  try {
+    const event = await Event.findOne({ where: { eventCode: code } });
+
+    if (!event) return res.status(404).json({ msg: 'Event not found' });
+
+    const user = await User.findAll({
+      where: { eventId: event.id },
+      include: ['event'],
+    });
+
+    res.json(user);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
