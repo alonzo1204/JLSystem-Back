@@ -3,9 +3,10 @@ const ctrl = require('../controllers/event.controller');
 const { verifyAdmin } = require('../middleware/auth');
 
 // Ruta pública (clientes pueden ver un evento específico)
-router.get('/:id', ctrl.findOne);
+router.get('/public-events', ctrl.findPublicList);
 
 // Rutas protegidas para admin
+router.get('/:id', verifyAdmin, ctrl.findOne);
 router.post('/', verifyAdmin, ctrl.create);
 router.get('/', verifyAdmin, ctrl.findAll);
 router.put('/:id', verifyAdmin, ctrl.update);

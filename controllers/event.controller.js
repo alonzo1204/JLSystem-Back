@@ -29,3 +29,14 @@ exports.remove = async (req, res) => {
   const rows = await Event.destroy({ where: { id: req.params.id } });
   rows ? res.json({ msg: 'Deleted' }) : res.status(404).json({ msg: 'Not found' });
 };
+
+exports.findPublicList = async (_, res) => {
+  try {
+    const events = await Event.findAll({
+      attributes: ['id', 'eventCode', 'imageUrl']
+    });
+    res.json(events);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+};
