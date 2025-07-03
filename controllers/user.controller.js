@@ -79,7 +79,6 @@ exports.findUsersByEventCode = async (req, res) => {
     const users = await User.findAll({
       order: [["id", "DESC"]],
       where: { eventId: event.id },
-      attributes: { exclude: ["eventId"] },
       include: [
         {
           model: Event,
@@ -98,7 +97,7 @@ exports.findUsersByEventCode = async (req, res) => {
       };
     });
 
-    res.json(users);
+    res.json(result);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
