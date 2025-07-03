@@ -6,7 +6,7 @@ const Event = require('./event');
 const User = sequelize.define('User', {
   firstName: { type: DataTypes.STRING, allowNull: false },
   lastName: { type: DataTypes.STRING, allowNull: false },
-  dni: { type: DataTypes.STRING(12), allowNull: false, unique: true },
+  dni: { type: DataTypes.STRING(12), allowNull: false, unique: false },
   phone: { type: DataTypes.STRING(13), allowNull: false, validate: { len: [6, 13] } },
   location: DataTypes.STRING,
   amountPaid: { type: DataTypes.INTEGER, defaultValue: 0 },

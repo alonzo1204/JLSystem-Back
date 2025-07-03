@@ -10,7 +10,9 @@ exports.create = async (req, res) => {
 };
 
 exports.findAll = async (_, res) => {
-  const events = await Event.findAll();
+  const events = await Event.findAll({
+    order: [['id', 'ASC']] // más recientes primero
+  });
   res.json(events);
 };
 
