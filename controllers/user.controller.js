@@ -77,7 +77,10 @@ exports.findUsersByEventCode = async (req, res) => {
     if (!event) return res.status(404).json({ msg: "Event not found" });
 
     const users = await User.findAll({
-      order: [["id", "DESC"]],
+      order: [
+        ["dni", "ASC"],
+        ["id", "DESC"]
+      ],
       where: { eventId: event.id },
       include: [
         {
