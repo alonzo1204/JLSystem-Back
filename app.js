@@ -29,6 +29,10 @@ app.use(cors(corsOptions));
 app.options("*", cors(corsOptions));
 app.use(express.json());
 
+app.get("/", (req, res) => {
+  res.send("¡Bienvenido a JL-WebSystem API!");
+});
+
 app.use("/api/users", require("./routes/user.routes"));
 app.use("/api/events", require("./routes/event.routes"));
 app.use("/api/auth", require("./routes/auth.routes"));
