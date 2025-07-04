@@ -73,26 +73,43 @@ exports.findUsersByEventCode = async (req, res) => {
 
   try {
     const event = await Event.findOne({ where: { eventCode: code } });
-
     if (!event) return res.status(404).json({ msg: "Event not found" });
 
+    // 1. Obtener todos los usuarios por evento
     const users = await User.findAll({
-      order: [
-        ["dni", "ASC"],
-        ["id", "DESC"]
-      ],
       where: { eventId: event.id },
       include: [
         {
           model: Event,
-          attributes: ["eventCode"], // solo incluye esto del evento
+          attributes: ["eventCode"],
           as: "event",
         },
       ],
+      order: [["id", "DESC"]],
     });
 
-    // Aplanamos la respuesta para dejar el eventCode arriba
-    const result = users.map((user) => {
+    // 2. Agrupar por DNI
+    const groupMap = new Map();
+    for (const user of users) {
+      const dni = user.dni;
+      if (!groupMap.has(dni)) {
+        groupMap.set(dni, []);
+      }
+      groupMap.get(dni).push(user);
+    }
+
+    // 3. Ordenar los grupos por ID más reciente dentro del grupo
+    const sortedGroups = [...groupMap.values()].sort((a, b) => {
+      const maxIdA = Math.max(...a.map((u) => u.id));
+      const maxIdB = Math.max(...b.map((u) => u.id));
+      return maxIdB - maxIdA; // descendente
+    });
+
+    // 4. Aplanar grupos
+    const sortedUsers = sortedGroups.flat();
+
+    // 5. Formatear con eventCode arriba
+    const result = sortedUsers.map((user) => {
       const { event, ...rest } = user.toJSON();
       return {
         ...rest,
