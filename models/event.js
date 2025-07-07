@@ -17,8 +17,7 @@ const Event = sequelize.define("Event", {
   description: DataTypes.TEXT,
   prize: { type: DataTypes.INTEGER, allowNull: false },
   imageUrl: DataTypes.STRING,
+  status: { type: DataTypes.BOOLEAN, defaultValue: false },
 });
-
-
 
 module.exports = Event;

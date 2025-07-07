@@ -1,25 +1,94 @@
 const User = require("../models/user");
 const Event = require("../models/event");
 
+// controllers/user.controller.js
 exports.create = async (req, res) => {
   try {
-    const user = await User.create(req.body);
+    const { eventId, amountPaid = 0, dni } = req.body;
 
-    // Obtener el eventCode del evento asociado
-    const event = await Event.findByPk(user.eventId, {
-      attributes: ["eventCode"],
+    /*-------------------------------------------------
+    1.  Obtener datos del evento y validar existencia + estado
+    --------------------------------------------------*/
+    const event = await Event.findByPk(eventId, {
+      attributes: ["eventCode", "price", "ticketCount", "status"],
     });
 
-    // Convertir el usuario a JSON plano
+    if (!event) {
+      return res.status(404).json({ error: "Evento no encontrado" });
+    }
+
+    if (!event.status) {
+      return res.status(400).json({
+        error: "El evento ha culminado y ya no permite nuevos registros.",
+      });
+    }
+
+    const ticketPrice = Number(event.price);
+    const eventCapacity = Number(event.ticketCount);
+
+    /*-------------------------------------------------
+    2.  Calcular tickets para esta transacción
+    --------------------------------------------------*/
+    const ticketsBought = Math.floor(Number(amountPaid) / ticketPrice);
+
+    // Total vendido hasta ahora
+    const sold = (await User.sum("ticketsBought", { where: { eventId } })) || 0;
+
+    if (ticketsBought > 0 && sold + ticketsBought > eventCapacity) {
+      const remaining = eventCapacity - sold;
+      return res.status(400).json({
+        error: `Solo quedan ${remaining} ticket(s) disponibles`,
+      });
+    }
+
+    /*-------------------------------------------------
+    3.  Obtener código si ya existe el DNI
+    --------------------------------------------------*/
+    let code;
+
+    if (dni) {
+      const firstTx = await User.findOne({
+        where: { dni },
+        order: [["createdAt", "ASC"]],
+        attributes: ["code"],
+      });
+
+      code = firstTx?.code || generateCode();
+    } else {
+      code = generateCode(); // fallback
+    }
+
+    /*-------------------------------------------------
+    4.  Crear NUEVO registro (transacción)
+    --------------------------------------------------*/
+    const user = await User.create({
+      ...req.body,
+      code,
+      ticketsBought,
+    });
+
+    /*-------------------------------------------------
+    5.  Preparar respuesta
+    --------------------------------------------------*/
     const plainUser = user.toJSON();
-    plainUser.eventCode = event?.eventCode;
-    delete plainUser.eventId; // Opcional: ocultar eventId si quieres aún más limpio
+    plainUser.eventCode = event.eventCode;
+    delete plainUser.eventId;
 
     res.status(201).json(plainUser);
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    res.status(400).json({
+      error: "Error al registrar usuario",
+      details: err.message,
+    });
   }
 };
+
+/*-------------------------------------
+Utilidad para generar un código único
+--------------------------------------*/
+function generateCode() {
+  return Math.random().toString(36).slice(2, 8).toUpperCase();
+}
 
 exports.findAll = async (_, res) => {
   const users = await User.findAll({

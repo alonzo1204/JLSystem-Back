@@ -1,15 +1,20 @@
-const router = require('express').Router();
-const ctrl = require('../controllers/event.controller');
-const { verifyAdmin } = require('../middleware/auth');
+const router = require("express").Router();
+const ctrl = require("../controllers/event.controller");
+const { verifyAdmin } = require("../middleware/auth");
 
-// Ruta pública (clientes pueden ver un evento específico)
-router.get('/public-events', ctrl.findPublicList);
+//
+// 🌐 RUTAS PÚBLICAS
+//
+router.get("/public-events", ctrl.findPublicList); // Lista de eventos visibles públicamente
+router.get("/available-tickets/:id", ctrl.getAvailableTickets); // Tickets disponibles por ID de evento
 
-// Rutas protegidas para admin
-router.get('/:id', verifyAdmin, ctrl.findOne);
-router.post('/', verifyAdmin, ctrl.create);
-router.get('/', verifyAdmin, ctrl.findAll);
-router.put('/:id', verifyAdmin, ctrl.update);
-router.delete('/:id', verifyAdmin, ctrl.remove);
+//
+// 🔐 RUTAS ADMIN (PROTEGIDAS)
+//
+router.get("/", verifyAdmin, ctrl.findAll); // Obtener todos los eventos
+router.post("/", verifyAdmin, ctrl.create); // Crear nuevo evento
+router.get("/:id", verifyAdmin, ctrl.findOne); // Obtener evento por ID
+router.put("/:id", verifyAdmin, ctrl.update); // Actualizar evento
+router.delete("/:id", verifyAdmin, ctrl.remove); // Eliminar evento
 
 module.exports = router;

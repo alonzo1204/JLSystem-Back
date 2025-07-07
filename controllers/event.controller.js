@@ -1,4 +1,5 @@
-const Event = require('../models/event');
+const Event = require("../models/event");
+const User = require("../models/user");
 
 exports.create = async (req, res) => {
   try {
@@ -11,34 +12,93 @@ exports.create = async (req, res) => {
 
 exports.findAll = async (_, res) => {
   const events = await Event.findAll({
-    order: [['id', 'ASC']] // más recientes primero
+    order: [["id", "ASC"]], // más recientes primero
   });
   res.json(events);
 };
 
 exports.findOne = async (req, res) => {
   const event = await Event.findByPk(req.params.id);
-  if (!event) return res.status(404).json({ msg: 'Not found' });
+  if (!event) return res.status(404).json({ msg: "Not found" });
   res.json(event);
 };
 
 exports.update = async (req, res) => {
   const [rows] = await Event.update(req.body, { where: { id: req.params.id } });
-  rows ? res.json({ msg: 'Updated' }) : res.status(404).json({ msg: 'Not found' });
+  rows
+    ? res.json({ msg: "Updated" })
+    : res.status(404).json({ msg: "Not found" });
 };
 
 exports.remove = async (req, res) => {
-  const rows = await Event.destroy({ where: { id: req.params.id } });
-  rows ? res.json({ msg: 'Deleted' }) : res.status(404).json({ msg: 'Not found' });
+  try {
+    const rows = await Event.destroy({ where: { id: req.params.id } });
+
+    if (rows) {
+      return res.json({ msg: "Deleted" });
+    } else {
+      return res.status(404).json({ msg: "Event not found" });
+    }
+  } catch (error) {
+    // Si hay error por claves foráneas (usuarios registrados, etc.)
+    if (error.name === "SequelizeForeignKeyConstraintError") {
+      return res.status(409).json({
+        error:
+          "No se puede eliminar el evento porque tiene usuarios registrados.",
+      });
+    }
+
+    // Otros errores (desconocidos)
+    console.error("Error al eliminar el evento:", error);
+    return res.status(500).json({
+      error: "Error interno al eliminar el evento. Intenta nuevamente.",
+    });
+  }
 };
 
 exports.findPublicList = async (_, res) => {
   try {
     const events = await Event.findAll({
-      attributes: ['id', 'eventCode', 'imageUrl']
+      where: { status: true },
+      attributes: ["id", "eventCode", "imageUrl"],
     });
     res.json(events);
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+};
+
+exports.getAvailableTickets = async (req, res) => {
+  try {
+    const eventId = req.params.id;
+
+    // Buscar evento
+    const event = await Event.findByPk(eventId, {
+      attributes: ["eventCode", "ticketCount", "endDate", "price", "name"],
+    });
+
+    if (!event) {
+      return res.status(404).json({ error: "Evento no encontrado" });
+    }
+
+    // Sumar los tickets comprados por los usuarios
+    const totalVendidos =
+      (await User.sum("ticketsBought", { where: { eventId } })) || 0;
+
+    const disponibles = Math.max(event.ticketCount - totalVendidos, 0); // nunca negativo
+
+    res.json({
+      eventCode: event.eventCode,
+      name: event.name,
+      endDate: event.endDate,
+      price: event.price,
+      totalTickets: event.ticketCount,
+      vendidos: totalVendidos,
+      disponibles,
+    });
+  } catch (err) {
+    res
+      .status(500)
+      .json({ error: "Error al obtener disponibilidad", details: err.message });
   }
 };
