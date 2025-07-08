@@ -15,7 +15,7 @@ const Event = sequelize.define("Event", {
   price: { type: DataTypes.DECIMAL(10, 2), allowNull: false },
   ticketCount: { type: DataTypes.INTEGER, allowNull: false },
   description: DataTypes.TEXT,
-  prize: { type: DataTypes.INTEGER, allowNull: false },
+  ticketsPerSlot: { type: DataTypes.INTEGER, allowNull: false },
   imageUrl: DataTypes.STRING,
   status: { type: DataTypes.BOOLEAN, defaultValue: false },
 });
