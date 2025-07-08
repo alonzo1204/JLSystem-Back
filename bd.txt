@@ -1,52 +1,8 @@
 INSERT INTO "Events" (
   "eventCode", "name", "startDate", "endDate", "price",
-  "ticketCount", "description", "prize", "imageUrl", "createdAt", "updatedAt"
+  "ticketCount", "description", "ticketsPerSlot", "imageUrl", "status", "createdAt", "updatedAt"
 ) VALUES
-('EVT-MOTO2025', 'Sorteo de Moto Yamaha FZ 2025', '2025-07-10', '2025-07-15', 10.00, 300, 'Participa por una moto deportiva Yamaha FZ modelo 2025.', 3000, 'https://images.unsplash.com/photo-1592194996308-7b43878e84a6', NOW(), NOW()),
-('EVT-CARRO2025', 'Sorteo de Auto Toyota Yaris', '2025-08-01', '2025-08-05', 15.00, 500, 'Gana un Toyota Yaris 0km 2025, con solo un ticket.', 13000, 'https://images.unsplash.com/photo-1617957742922-28c6329b4b8d', NOW(), NOW()),
-('EVT-CEL2025', 'Sorteo de Smartphone Samsung', '2025-09-01', '2025-09-03', 5.00, 200, 'Sorteo de un Samsung Galaxy S24 Ultra totalmente nuevo.', 1000, 'https://images.unsplash.com/photo-1512499617640-c2f999fe2d8d', NOW(), NOW()),
-('EVT-MOTOS5X', 'Sorteo de 5 Motos Pulsar', '2025-10-01', '2025-10-07', 20.00, 1000, 'Participa por una de las 5 motos Pulsar NS160 edición limitada.', 15000, 'https://images.unsplash.com/photo-1603782631511-2dd9c7c5b54b', NOW(), NOW());
-
-INSERT INTO "Users" ("firstName", "lastName", "dni", "phone", "location", "amountPaid", "paymentImage", "status", "code", "eventId", "createdAt", "updatedAt") VALUES
-('Eloy', 'Barroso', '28034063', '986397250', 'Lima', 200, 'https://placeimg.com/522/241/any', false, 'KPZMYY', 1, NOW(), NOW()),
-('María', 'Sancho', '44234785', '925826780', 'Arequipa', 200, 'https://dummyimage.com/967x777', false, 'OZ6ELV', 1, NOW(), NOW()),
-('Ciríaco', 'Torrents', '70329669', '973383683', 'Cusco', 200, 'https://placeimg.com/58/798/any', false, 'I0U808', 1, NOW(), NOW()),
-('Ema', 'Abril', '60951092', '938179657', 'Piura', 200, 'https://dummyimage.com/912x545', false, '7NA12V', 1, NOW(), NOW()),
-('Domitila', 'Calatayud', '75479012', '913804733', 'Iquitos', 200, 'https://www.lorempixel.com/650/62', false, 'UHB4J6', 1, NOW(), NOW()),
-('Amancio', 'Agullo', '68085012', '991528947', 'Tacna', 200, 'https://placeimg.com/780/443/any', false, 'C3IB1R', 1, NOW(), NOW()),
-('Lucila', 'Andres', '69778857', '945746282', 'Huánuco', 200, 'https://placeimg.com/454/896/any', false, 'HMVBND', 1, NOW(), NOW()),
-('Carolina', 'Guijarro', '89343270', '923720696', 'Puno', 200, 'https://dummyimage.com/707x472', false, 'OFW40C', 1, NOW(), NOW()),
-('María', 'Segura', '14105718', '912996023', 'Cajamarca', 200, 'https://placeimg.com/593/44/any', false, 'KLMXYY', 1, NOW(), NOW()),
-('Pilar', 'Cabo', '97180606', '982667152', 'Loreto', 200, 'https://www.lorempixel.com/380/607', false, '9JSAB9', 1, NOW(), NOW()),
-('Manuelita', 'Méndez', '61164366', '939071478', 'Junín', 200, 'https://placekitten.com/864/388', false, '7653N1', 1, NOW(), NOW()),
-('Loreto', 'Valera', '13897788', '980817221', 'Ayacucho', 200, 'https://placeimg.com/805/70/any', false, '2WWBLT', 1, NOW(), NOW()),
-('Jose Carlos', 'Quintero', '68772277', '976546792', 'Moquegua', 200, 'https://placekitten.com/848/354', false, 'Z1E0QY', 1, NOW(), NOW()),
-('Carlota', 'Perera', '41284065', '956399124', 'Pasco', 200, 'https://www.lorempixel.com/177/898', false, 'HE0AGX', 1, NOW(), NOW()),
-('Melania', 'Céspedes', '39364293', '971686932', 'Ancash', 200, 'https://placeimg.com/805/758/any', false, 'TA4E41', 1, NOW(), NOW()),
-('Luz', 'Andreu', '12884299', '965858725', 'Ucayali', 200, 'https://placekitten.com/961/89', false, 'NPUJ8H', 1, NOW(), NOW()),
-('Juliana', 'Prada', '96207290', '923421809', 'Tumbes', 200, 'https://dummyimage.com/348x345', false, '4D7BYZ', 1, NOW(), NOW()),
-('Albano', 'Flores', '94470316', '949780845', 'Apurímac', 200, 'https://placekitten.com/475/828', false, 'BUZL6O', 1, NOW(), NOW()),
-('Rebeca', 'Osuna', '54653591', '977216197', 'Callao', 200, 'https://www.lorempixel.com/940/551', false, '0LUY2J', 1, NOW(), NOW()),
-('Rodolfo', 'Vila', '78144655', '999966890', 'Lambayeque', 200, 'https://placeimg.com/264/420/any', false, 'I4FXXK', 1, NOW(), NOW()),
-('Cristian', 'Zapata', '70675419', '983987654', 'San Martín', 300, 'https://www.lorempixel.com/400/300', false, 'YR9I0D', 2, NOW(), NOW()),
-('Renata', 'López', '70890341', '989000111', 'Pasco', 300, 'https://dummyimage.com/300x450', false, 'T1U2V3', 2, NOW(), NOW()),
-('Darío', 'Valdivia', '70109387', '980333444', 'Callao', 300, 'https://placekitten.com/390/390', false, 'W4X5Y6', 2, NOW(), NOW()),
-('Noelia', 'Salazar', '70948712', '982888777', 'Puno', 300, 'https://placeimg.com/430/370/any', false, 'Z7A8B9', 2, NOW(), NOW()),
-('Jorge', 'Huamán', '70730128', '981100200', 'Tumbes', 300, 'https://www.lorempixel.com/410/410', false, 'C1D2E3', 2, NOW(), NOW()),
-('Ariana', 'Mejía', '70683210', '986777111', 'Huancavelica', 300, 'https://dummyimage.com/330x330', false, 'F4G5H6', 2, NOW(), NOW()),
-('Mirko', 'Castañeda', '70834561', '987221144', 'Lima', 100, 'https://placekitten.com/301/300', false, 'A3X9F2', 3, NOW(), NOW()),
-('Claudia', 'Vargas', '70589743', '981112233', 'Cusco', 100, 'https://dummyimage.com/300x200', false, 'B7T6K9', 3, NOW(), NOW()),
-('Luis', 'Reategui', '70342287', '982223344', 'Loreto', 100, 'https://placeimg.com/300/300/people', false, 'C2P5M7', 3, NOW(), NOW()),
-('Andrea', 'Zúñiga', '70988234', '986334455', 'Arequipa', 100, 'https://www.lorempixel.com/301/301/people', false, 'D6L3Q8', 3, NOW(), NOW()),
-('Joel', 'Núñez', '70671125', '984556677', 'San Martín', 100, 'https://placekitten.com/300/301', false, 'E1V8Z5', 3, NOW(), NOW()),
-('Jazmín', 'Perales', '70134892', '981223344', 'Lima', 50, 'https://placekitten.com/310/310', false, 'L4M2X1', 4, NOW(), NOW()),
-('Pedro', 'Chávez', '70892731', '986112233', 'Cusco', 50, 'https://dummyimage.com/310x310', false, 'N7Q3B5', 4, NOW(), NOW()),
-('Silvia', 'Delgado', '70659834', '984445566', 'Arequipa', 50, 'https://placeimg.com/310/310/people', false, 'Q9W2Z6', 4, NOW(), NOW()),
-('Héctor', 'Calle', '70928744', '980778899', 'Puno', 50, 'https://www.lorempixel.com/310/310/people', false, 'V3D8J1', 4, NOW(), NOW()),
-('Ángela', 'Pizarro', '70487231', '985667788', 'Tacna', 50, 'https://placekitten.com/311/310', false, 'A6T4L9', 4, NOW(), NOW()),
-('Esteban', 'Yupanqui', '70341256', '987112233', 'Huancayo', 50, 'https://placeimg.com/309/310/people', false, 'C5R7E2', 4, NOW(), NOW()),
-('Lucía', 'Sánchez', '70219834', '989998877', 'Cajamarca', 50, 'https://dummyimage.com/312x312', false, 'F9M6Y4', 4, NOW(), NOW()),
-('Marco', 'Urbina', '70908123', '988334455', 'Callao', 50, 'https://www.lorempixel.com/312/311/people', false, 'X2K3G8', 4, NOW(), NOW()),
-('Pamela', 'Arce', '70819128', '982221133', 'Iquitos', 50, 'https://placekitten.com/313/313', false, 'H5J9U7', 4, NOW(), NOW()),
-('Gerardo', 'Velarde', '70579344', '986556677', 'Chiclayo', 50, 'https://placeimg.com/313/310/people', false, 'Z8S1N0', 4, NOW(), NOW());
-
+('EVT-MOTO2025', 'Sorteo de Moto Kawasaki ZX6R 2025', '2025-07-10', '2025-07-20', 10.00, 500, 'Participa por una moto deportiva ZX6R 2025.', 10, 'https://images.unsplash.com/photo-1592194996308-7b43878e84a6',true, NOW(), NOW()),
+('EVT-CARRO2025', 'Sorteo de Moto Kawasaki ZX10R 2025', '2025-07-10', '2025-07-30', 20.00, 500, 'Participa por una moto deportiva ZX10R 2025.', 20, 'https://images.unsplash.com/photo-1617957742922-28c6329b4b8d', true, NOW(), NOW()),
+('EVT-CEL2025', 'Sorteo de Moto Kawasaki Z900SE 2025', '2025-07-10', '2025-08-10', 5.00, 500, 'Participa por una moto deportiva Z900SE 2025.', 30, 'https://images.unsplash.com/photo-1512499617640-c2f999fe2d8d',true, NOW(), NOW()),
+('EVT-MOTOS5X', 'Sorteo Pozo Rider', '2025-07-10', '2025-08-30', 1.00, 1000, 'Participa en el sorteo La Ruta del Dinero.', 40, 'https://images.unsplash.com/photo-1603782631511-2dd9c7c5b54b', false, NOW(), NOW());
