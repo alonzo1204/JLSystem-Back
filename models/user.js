@@ -14,7 +14,9 @@ const User = sequelize.define("User", {
   },
   location: DataTypes.STRING,
   amountPaid: { type: DataTypes.INTEGER, defaultValue: 0 },
+  partialAmountPaid: { type: DataTypes.INTEGER, defaultValue: 0 },
   paymentImage: DataTypes.STRING,
+  hasPaid: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   status: { type: DataTypes.BOOLEAN, defaultValue: false },
   ticketsBought: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
   code: {

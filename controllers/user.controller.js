@@ -4,11 +4,13 @@ const Event = require("../models/event");
 // controllers/user.controller.js
 exports.create = async (req, res) => {
   try {
-    const { eventId, amountPaid = 0, dni } = req.body;
+    const {
+      eventId,
+      amountPaid = 0,
+      partialAmountPaid = 0,
+      dni,
+    } = req.body;
 
-    /*-------------------------------------------------
-    1.  Obtener datos del evento y validar existencia + estado
-    --------------------------------------------------*/
     const event = await Event.findByPk(eventId, {
       attributes: ["eventCode", "price", "ticketCount", "status"],
     });
@@ -26,13 +28,35 @@ exports.create = async (req, res) => {
     const ticketPrice = Number(event.price);
     const eventCapacity = Number(event.ticketCount);
 
-    /*-------------------------------------------------
-    2.  Calcular tickets para esta transacción
-    --------------------------------------------------*/
-    const ticketsBought = Math.floor(Number(amountPaid) / ticketPrice);
+    let ticketsBought = 0;
+    let hasPaid = false;
 
-    // Total vendido hasta ahora
-    const sold = (await User.sum("ticketsBought", { where: { eventId } })) || 0;
+    if (amountPaid > 0) {
+      // Pago completo
+      ticketsBought = Math.floor(amountPaid / ticketPrice);
+      hasPaid = true;
+    } else if (partialAmountPaid > 0 && dni) {
+      // Pago parcial
+      const totalBefore =
+          (await User.sum("partialAmountPaid", {
+            where: { dni, eventId },
+          })) || 0;
+
+      const totalAfter = totalBefore + partialAmountPaid;
+
+      const isNewPartialCycle = totalBefore % ticketPrice === 0;
+
+      if (isNewPartialCycle) {
+        ticketsBought = 1; // Solo al iniciar un nuevo ciclo
+      }
+
+      if (totalAfter >= ticketPrice) {
+        hasPaid = true; // Ha completado el pago de un ticket
+      }
+    }
+
+    const sold =
+        (await User.sum("ticketsBought", { where: { eventId } })) || 0;
 
     if (ticketsBought > 0 && sold + ticketsBought > eventCapacity) {
       const remaining = eventCapacity - sold;
@@ -41,9 +65,6 @@ exports.create = async (req, res) => {
       });
     }
 
-    /*-------------------------------------------------
-    3.  Obtener código si ya existe el DNI
-    --------------------------------------------------*/
     let code;
 
     if (dni) {
@@ -52,24 +73,18 @@ exports.create = async (req, res) => {
         order: [["createdAt", "ASC"]],
         attributes: ["code"],
       });
-
       code = firstTx?.code || generateCode();
     } else {
-      code = generateCode(); // fallback
+      code = generateCode();
     }
 
-    /*-------------------------------------------------
-    4.  Crear NUEVO registro (transacción)
-    --------------------------------------------------*/
     const user = await User.create({
       ...req.body,
       code,
       ticketsBought,
+      hasPaid,
     });
 
-    /*-------------------------------------------------
-    5.  Preparar respuesta
-    --------------------------------------------------*/
     const plainUser = user.toJSON();
     plainUser.eventCode = event.eventCode;
     delete plainUser.eventId;
@@ -82,6 +97,7 @@ exports.create = async (req, res) => {
     });
   }
 };
+
 
 /*-------------------------------------
 Utilidad para generar un código único
