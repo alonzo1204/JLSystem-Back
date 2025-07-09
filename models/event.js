@@ -18,6 +18,7 @@ const Event = sequelize.define("Event", {
   ticketsPerSlot: { type: DataTypes.INTEGER, allowNull: false },
   imageUrl: DataTypes.STRING,
   status: { type: DataTypes.BOOLEAN, defaultValue: false },
+  ticketsGenerated: { type: DataTypes.BOOLEAN, defaultValue: false }
 });
 
 module.exports = Event;
