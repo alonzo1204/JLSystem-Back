@@ -30,30 +30,36 @@ exports.create = async (req, res) => {
 
     let ticketsBought = 0;
     let hasPaid = false;
+    let finalAmountPaid = amountPaid;
 
     if (amountPaid > 0) {
       // Pago completo
       ticketsBought = Math.floor(amountPaid / ticketPrice);
       hasPaid = true;
     } else if (partialAmountPaid > 0 && dni) {
-      // Pago parcial
-      const totalBefore =
-          (await User.sum("partialAmountPaid", {
-            where: { dni, eventId },
-          })) || 0;
+    // Pago parcial por ciclos
+    const totalBefore =
+        (await User.sum("partialAmountPaid", {
+          where: { dni, eventId },
+        })) || 0;
 
-      const totalAfter = totalBefore + partialAmountPaid;
+    const totalAfter = totalBefore + partialAmountPaid;
 
-      const isNewPartialCycle = totalBefore % ticketPrice === 0;
+    const isNewCycle = totalBefore % ticketPrice === 0;
+    const hasCompletedCycle = totalAfter % ticketPrice === 0;
 
-      if (isNewPartialCycle) {
-        ticketsBought = 1; // Solo al iniciar un nuevo ciclo
-      }
-
-      if (totalAfter >= ticketPrice) {
-        hasPaid = true; // Ha completado el pago de un ticket
-      }
+    if (isNewCycle) {
+      ticketsBought = 1; // ticket provisional al iniciar un nuevo ciclo
     }
+
+    if (hasCompletedCycle) {
+      hasPaid = true;              // se completó el ciclo
+      finalAmountPaid = ticketPrice; // solo este registro refleja el monto total del ciclo
+    } else {
+      hasPaid = false;
+      finalAmountPaid = 0; // aún no se completó el ciclo
+    }
+  }
 
     const sold =
         (await User.sum("ticketsBought", { where: { eventId } })) || 0;
@@ -80,6 +86,7 @@ exports.create = async (req, res) => {
 
     const user = await User.create({
       ...req.body,
+      amountPaid: finalAmountPaid,
       code,
       ticketsBought,
       hasPaid,
