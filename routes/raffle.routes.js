@@ -11,4 +11,6 @@ router.get("/raffle-numbers", raffleController.getRaffleNumbers);
 // Consultar los números generados x DNI
 router.get("/by-dni", raffleController.getTicketsByDni);
 
+router.get("/report/:eventId", raffleController.getRaffleReport);
+
 module.exports = router;

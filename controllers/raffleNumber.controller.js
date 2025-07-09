@@ -3,24 +3,28 @@ const RaffleNumber = require("../models/RaffleNumber");
 const Event = require("../models/event");
 const { Op } = require("sequelize");
 
-/* ---------- Helpers ---------- */
+/* ======== Helpers ======== */
 
-// Genera A-Z, luego AA, BB… XX (máx. 50 prefijos)
+// Letras A-Z + Ñ  → 27
+const letters = "ABCDEFGHIJKLMNÑOPQRSTUVWXYZ"; // 27 letras
+
+// Número máximo de prefijos: 52  (27 simples + 25 dobles)
+const MAX_PREFIXES = 52;
+
+/**
+ * Devuelve el prefijo según el índice:
+ *  0‥26  →  A…Z, Ñ
+ *  27‥51 →  AA, BB, …, ÑÑ, OO, …, XX  (25 duplicados)
+ */
 function getLetterPrefix(index) {
-  const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-
-  if (index < 26) return letters[index]; // A … Z
-
-  const dupIndex = index - 26; // 0 = AA, 1 = BB …
-  if (dupIndex >= 24) {
-    // AA … XX (24 duplicados)
-    throw new Error("Se excedió el límite de prefijos (hasta XX)");
-  }
-  const letter = letters[dupIndex];
+  if (index < letters.length) return letters[index];
+  const dup = index - letters.length;
+  if (dup >= 26) throw new Error("Límite de prefijos alcanzado (hasta XX)");
+  const letter = letters[dup];
   return letter + letter;
 }
 
-// Mezcla in-place (Fisher–Yates)
+/* Fisher-Yates */
 function shuffleArray(arr) {
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -34,20 +38,14 @@ exports.generateRaffleNumbers = async (req, res) => {
   const { eventId, numbersPerTicket = 10 } = req.body;
 
   try {
-    /* 1. Usuarios válidos del evento */
     const users = await User.findAll({
-      where: {
-        eventId,
-        status: true,
-        ticketsBought: { [Op.gt]: 0 },
-      },
+      where: { eventId, status: true, ticketsBought: { [Op.gt]: 0 } },
       order: [["code", "ASC"]],
     });
 
     if (!users.length)
       return res.status(404).json({ msg: "Sin usuarios para el evento" });
 
-    /* 2. Agrupar por código único */
     const grouped = {};
     let totalCupos = 0;
 
@@ -57,34 +55,37 @@ exports.generateRaffleNumbers = async (req, res) => {
           dni: u.dni,
           name: `${u.firstName} ${u.lastName}`,
           userId: u.id,
-          totalTickets: 0,
+          ticketsUser: 0,
         };
       }
-      grouped[u.code].totalTickets += u.ticketsBought;
+      grouped[u.code].ticketsUser += u.ticketsBought;
       totalCupos += u.ticketsBought;
     }
 
-    /* 3. Cálculos de tickets y sufijo */
     const totalTickets = totalCupos * numbersPerTicket;
-    const suffixLimit = Math.ceil(totalTickets / 52); // ✅ regla solicitada
+    const suffixLimit = Math.ceil(totalTickets / 52); // Límite por prefijo
 
-    /* 4. Generar todos los códigos posibles */
     const allCodes = [];
-    for (let i = 0; i < totalTickets; i++) {
-      const prefixIdx = Math.floor(i / suffixLimit);
-      const prefix = getLetterPrefix(prefixIdx); // A … Z → AA … XX
-      const number = (i % suffixLimit) + 1; // 1 … suffixLimit
-      allCodes.push(`${prefix}${number}`);
-    }
-    shuffleArray(allCodes); // aleatoriedad global
 
-    /* 5. Asignar a cada usuario */
+    for (let prefixIndex = 0; ; prefixIndex++) {
+      const prefix = getLetterPrefix(prefixIndex);
+
+      for (let i = 1; i <= suffixLimit; i++) {
+        allCodes.push(`${prefix}${i}`);
+        if (allCodes.length === totalTickets) break;
+      }
+
+      if (allCodes.length === totalTickets) break;
+    }
+
+    shuffleArray(allCodes);
+
     const raffleNumbers = [];
     let idx = 0;
 
     for (const code of Object.keys(grouped)) {
-      const { totalTickets, dni, name, userId } = grouped[code];
-      const cantidad = totalTickets * numbersPerTicket;
+      const { ticketsUser, dni, name, userId } = grouped[code];
+      const cantidad = ticketsUser * numbersPerTicket;
 
       for (let i = 0; i < cantidad; i++) {
         raffleNumbers.push({
@@ -98,7 +99,6 @@ exports.generateRaffleNumbers = async (req, res) => {
       }
     }
 
-    /* 6. Persistencia */
     await RaffleNumber.destroy({ where: { eventId } });
     await RaffleNumber.bulkCreate(raffleNumbers);
 
@@ -108,16 +108,16 @@ exports.generateRaffleNumbers = async (req, res) => {
       totalUsers: Object.keys(grouped).length,
       totalNumbers: raffleNumbers.length,
       suffixLimit,
-      preview: raffleNumbers.slice(0, 10), // muestra 10 primeros
+      lastCode: raffleNumbers.at(-1)?.number || null,
+      preview: raffleNumbers.slice(0, 10),
     });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Error generando números aleatorios" });
   }
 };
-/* ------------------------------------------------------------------ */
-/*  GET /api/raffle-numbers?eventId=1&code=ABC123 (opcional code)      */
-/* ------------------------------------------------------------------ */
+
+// Consultar los tickets generados de todos los usuarios ingresando el ID de Evento
 exports.getRaffleNumbers = async (req, res) => {
   const { eventId, code } = req.query;
 
@@ -171,5 +171,55 @@ exports.getTicketsByDni = async (req, res) => {
   } catch (error) {
     console.error("Error al obtener tickets:", error);
     res.status(500).json({ error: "Error interno al obtener tickets" });
+  }
+};
+
+// Consultar los tickets generados de todos los usuarios ingresando el ID de Evento 
+// (solo muestra nombre y la lista de tickets)
+exports.getRaffleReport = async (req, res) => {
+  const eventId = +req.params.eventId;
+
+  try {
+    const users = await User.findAll({
+      where: { eventId, status: true, ticketsBought: { [Op.gt]: 0 } },
+      attributes: ["id", "dni", "firstName", "lastName", "ticketsBought"],
+      include: [
+        {
+          model: RaffleNumber,
+          as: "raffleNumbers",
+          attributes: ["number"],
+          where: { eventId },
+          required: false,
+        },
+      ],
+      order: [["firstName", "ASC"]],
+    });
+
+    let totalNumerosGenerados = 0;
+
+    const report = users.map((u) => {
+      const numbers = u.raffleNumbers.map((r) => r.number);
+      totalNumerosGenerados += numbers.length;
+
+      return {
+        dni: u.dni,
+        name: `${u.firstName} ${u.lastName}`,
+        ticketsComprados: u.ticketsBought,
+        totalNumerosGenerados: numbers.length,
+        numbers,
+      };
+    });
+
+    res.json({
+      eventId,
+      totalUsuarios: report.length,
+      totalNumerosGenerados, // 🎯 agregado aquí
+      data: report,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({
+      error: "Error generando el reporte de números de rifa",
+    });
   }
 };
