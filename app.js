@@ -4,6 +4,7 @@ const cors = require("cors");
 const sequelize = require("./db/connection");
 require("./models/event");
 require("./models/user");
+require("./models/RaffleNumber");
 require("./models/admin");
 
 const app = express();
@@ -32,7 +33,7 @@ app.use(express.json());
 app.get("/", (req, res) => {
   res.send("¡Bienvenido a JL-WebSystem API!");
 });
-
+app.use("/api/raffle-numbers", require("./routes/raffle.routes")); // 👈 Asegúrate de montar la ruta aquí
 app.use("/api/users", require("./routes/user.routes"));
 app.use("/api/events", require("./routes/event.routes"));
 app.use("/api/auth", require("./routes/auth.routes"));
