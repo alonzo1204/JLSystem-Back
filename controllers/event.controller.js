@@ -24,10 +24,28 @@ exports.findOne = async (req, res) => {
 };
 
 exports.update = async (req, res) => {
-  const [rows] = await Event.update(req.body, { where: { id: req.params.id } });
-  rows
-    ? res.json({ msg: "Updated" })
-    : res.status(404).json({ msg: "Not found" });
+  try {
+    const [rows] = await Event.update(req.body, {
+      where: { id: req.params.id },
+    });
+
+    if (!rows) {
+      return res.status(404).json({ msg: "Not found" });
+    }
+
+    // Luego de actualizar, obtengo la lista completa ordenada por ID ascendente
+    const allEvents = await Event.findAll({
+      order: [["id", "ASC"]],
+    });
+
+    res.json({
+      msg: "Updated",
+      data: allEvents,
+    });
+  } catch (error) {
+    console.error("Error al actualizar el evento:", error);
+    res.status(500).json({ error: "Error interno al actualizar" });
+  }
 };
 
 exports.remove = async (req, res) => {
@@ -60,7 +78,7 @@ exports.findPublicList = async (_, res) => {
   try {
     const events = await Event.findAll({
       where: { status: true },
-      attributes: ["id", "eventCode", "imageUrl"],
+      attributes: ["id", "name", "eventCode", "imageUrl"],
     });
     res.json(events);
   } catch (err) {
