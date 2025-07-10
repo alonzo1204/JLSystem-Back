@@ -92,7 +92,7 @@ exports.getAvailableTickets = async (req, res) => {
 
     // Buscar evento
     const event = await Event.findByPk(eventId, {
-      attributes: ["eventCode", "ticketCount", "endDate", "price", "name"],
+      attributes: ["id", "eventCode", "ticketCount", "endDate", "price", "name"],
     });
 
     if (!event) {
@@ -106,6 +106,7 @@ exports.getAvailableTickets = async (req, res) => {
     const disponibles = Math.max(event.ticketCount - totalVendidos, 0); // nunca negativo
 
     res.json({
+      id: event.id,
       eventCode: event.eventCode,
       name: event.name,
       endDate: event.endDate,
