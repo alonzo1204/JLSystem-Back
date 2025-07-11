@@ -92,7 +92,7 @@ exports.getAvailableTickets = async (req, res) => {
 
     // Buscar evento
     const event = await Event.findByPk(eventId, {
-      attributes: ["id", "eventCode", "ticketCount", "endDate", "price", "name"],
+      attributes: ["id", "imageUrl", "eventCode", "ticketCount", "endDate", "price", "name"],
     });
 
     if (!event) {
@@ -109,6 +109,7 @@ exports.getAvailableTickets = async (req, res) => {
       id: event.id,
       eventCode: event.eventCode,
       name: event.name,
+      imageUrl: event.imageUrl,
       endDate: event.endDate,
       price: event.price,
       totalTickets: event.ticketCount,
