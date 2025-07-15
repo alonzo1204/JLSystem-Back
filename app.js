@@ -6,6 +6,8 @@ require("./models/event");
 require("./models/user");
 require("./models/RaffleNumber");
 require("./models/admin");
+require("./models/product");
+require("./models/vehicle");
 
 const app = express();
 const corsOptions = {
@@ -36,7 +38,10 @@ app.get("/", (req, res) => {
 app.use("/api/raffle-numbers", require("./routes/raffle.routes"));
 app.use("/api/users", require("./routes/user.routes"));
 app.use("/api/events", require("./routes/event.routes"));
+app.use("/api/products", require("./routes/product.routes"));
+app.use("/api/vehicles", require("./routes/vehicle.routes"));
 app.use("/api/auth", require("./routes/auth.routes"));
+
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, async () => {
