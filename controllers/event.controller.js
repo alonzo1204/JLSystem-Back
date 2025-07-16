@@ -12,7 +12,7 @@ exports.create = async (req, res) => {
 
 exports.findAll = async (_, res) => {
   const events = await Event.findAll({
-    order: [["id", "ASC"]], // más recientes primero
+    order: [["id", "DESC"]], // más recientes primero
   });
   res.json(events);
 };
@@ -78,6 +78,7 @@ exports.findPublicList = async (_, res) => {
   try {
     const events = await Event.findAll({
       where: { status: true },
+      order: [["id", "DESC"]],
       attributes: ["id", "name", "eventCode", "imageUrl"],
     });
     res.json(events);
@@ -92,7 +93,15 @@ exports.getAvailableTickets = async (req, res) => {
 
     // Buscar evento
     const event = await Event.findByPk(eventId, {
-      attributes: ["id", "imageUrl", "eventCode", "ticketCount", "endDate", "price", "name"],
+      attributes: [
+        "id",
+        "imageUrl",
+        "eventCode",
+        "ticketCount",
+        "endDate",
+        "price",
+        "name",
+      ],
     });
 
     if (!event) {

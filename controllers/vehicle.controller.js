@@ -3,7 +3,7 @@ const Vehicle = require("../models/vehicle");
 // GET all vehicles
 exports.getAllVehicles = async (req, res) => {
   try {
-    const vehicles = await Vehicle.findAll();
+    const vehicles = await Vehicle.findAll({ order: [["id", "DESC"]] });
     res.json(vehicles);
   } catch (error) {
     res.status(500).json({ error: "Failed to fetch vehicles" });
@@ -27,7 +27,9 @@ exports.createVehicle = async (req, res) => {
     const vehicle = await Vehicle.create(req.body);
     res.status(201).json(vehicle);
   } catch (error) {
-    res.status(400).json({ error: "Failed to create vehicle", details: error.message });
+    res
+      .status(400)
+      .json({ error: "Failed to create vehicle", details: error.message });
   }
 };
 
@@ -40,7 +42,9 @@ exports.updateVehicle = async (req, res) => {
     await vehicle.update(req.body);
     res.json(vehicle);
   } catch (error) {
-    res.status(400).json({ error: "Failed to update vehicle", details: error.message });
+    res
+      .status(400)
+      .json({ error: "Failed to update vehicle", details: error.message });
   }
 };
 
@@ -57,12 +61,12 @@ exports.deleteVehicle = async (req, res) => {
   }
 };
 
-
 //LISTA PUBLICA DE Vehiculos
 exports.getPublicVehicles = async (req, res) => {
   try {
     const vehicle = await Vehicle.findAll({
-      where: { status: true }
+      where: { status: true },
+      order: [["id", "DESC"]],
     });
     res.json(vehicle);
   } catch (error) {

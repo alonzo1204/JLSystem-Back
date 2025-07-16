@@ -3,7 +3,7 @@ const Product = require("../models/product");
 // GET all products
 exports.getAllProducts = async (req, res) => {
   try {
-    const products = await Product.findAll();
+    const products = await Product.findAll({ order: [["id", "DESC"]] });
     res.json(products);
   } catch (error) {
     res.status(500).json({ error: "Failed to fetch products" });
@@ -27,7 +27,9 @@ exports.createProduct = async (req, res) => {
     const product = await Product.create(req.body);
     res.status(201).json(product);
   } catch (error) {
-    res.status(400).json({ error: "Failed to create product", details: error.message });
+    res
+      .status(400)
+      .json({ error: "Failed to create product", details: error.message });
   }
 };
 
@@ -40,7 +42,9 @@ exports.updateProduct = async (req, res) => {
     await product.update(req.body);
     res.json(product);
   } catch (error) {
-    res.status(400).json({ error: "Failed to update product", details: error.message });
+    res
+      .status(400)
+      .json({ error: "Failed to update product", details: error.message });
   }
 };
 
@@ -61,7 +65,8 @@ exports.deleteProduct = async (req, res) => {
 exports.getPublicProducts = async (req, res) => {
   try {
     const products = await Product.findAll({
-      where: { status: true }
+      where: { status: true },
+      order: [["id", "DESC"]],
     });
     res.json(products);
   } catch (error) {
