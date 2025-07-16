@@ -17,6 +17,7 @@ const Vehicle = sequelize.define("Vehicle", {
   district: { type: DataTypes.STRING },
   ownerCount: { type: DataTypes.INTEGER },
   paymentMethod: { type: DataTypes.STRING }, // Ej: "cash", "transfer", etc.
+  description: { type: DataTypes.TEXT },
   imgUrls: {
     type: DataTypes.ARRAY(DataTypes.TEXT), // ✅ Soporte para múltiples URLs
     allowNull: false,
