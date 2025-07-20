@@ -6,12 +6,14 @@ const { verifyAdmin } = require("../middleware/auth");
 //
 // 🌐 RUTAS PÚBLICAS
 //
-router.get("/public-vehicles", vehicleController.getPublicVehicles);
-
+router.get("/used-public-vehicles", vehicleController.getPublicVehicles); //lista publica usados
+router.get("/new-public-vehicles", vehicleController.getNewPublicVehicles); //lista publica nuevos
 
 //
 // 🔐 RUTAS ADMIN (PROTEGIDAS)
 //
+router.get("/used-vehicles", verifyAdmin, vehicleController.getUsedVehicles);
+router.get("/new-vehicles", verifyAdmin, vehicleController.getNewVehicles);
 router.get("/", verifyAdmin, vehicleController.getAllVehicles);
 router.get("/:id", verifyAdmin, vehicleController.getVehicleById);
 router.post("/", verifyAdmin, vehicleController.createVehicle);
