@@ -6,7 +6,7 @@ const { verifyAdmin } = require("../middleware/auth");
 //
 // 🌐 RUTAS PÚBLICAS
 //
-router.get("/used-public-vehicles", vehicleController.getPublicVehicles); //lista publica usados
+router.get("/used-public-vehicles", vehicleController.getUsedPublicVehicles); //lista publica usados
 router.get("/new-public-vehicles", vehicleController.getNewPublicVehicles); //lista publica nuevos
 
 //
