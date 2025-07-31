@@ -7,6 +7,10 @@ router.post("/generate-raffle-numbers", raffleController.generateRaffleNumbers);
 
 // Consultar los números generados
 router.get("/raffle-numbers", raffleController.getRaffleNumbers);
+router.get(
+  "/raffle-numbers/export",
+  raffleController.exportSortedRaffleNumbersExcel
+);
 
 // Consultar los números generados x DNI
 router.get("/by-dni", raffleController.getTicketsByDni);

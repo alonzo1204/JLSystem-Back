@@ -11,6 +11,8 @@ router.get("/available-tickets/:id", ctrl.getAvailableTickets); // Tickets dispo
 //
 // 🔐 RUTAS ADMIN (PROTEGIDAS)
 //
+router.get("/:id/user-ticket-summary", verifyAdmin, ctrl.getUserTicketSummary); // Obtener todos los eventos
+router.get("/:id/user-ticket-summary/export", verifyAdmin, ctrl.exportUserTicketSummary);
 router.get("/", verifyAdmin, ctrl.findAll); // Obtener todos los eventos
 router.post("/", verifyAdmin, ctrl.create); // Crear nuevo evento
 router.get("/:id", verifyAdmin, ctrl.findOne); // Obtener evento por ID

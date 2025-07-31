@@ -2,6 +2,7 @@ const User = require("../models/user");
 const RaffleNumber = require("../models/RaffleNumber");
 const Event = require("../models/event");
 const { Op } = require("sequelize");
+const ExcelJS = require("exceljs");
 
 /* ======== Helpers ======== */
 
@@ -38,7 +39,6 @@ exports.generateRaffleNumbers = async (req, res) => {
   const { eventId, numbersPerTicket = 10 } = req.body;
 
   try {
-    /* 1️⃣  Verificar que el evento exista y no tenga tickets generados */
     const event = await Event.findByPk(eventId, {
       attributes: ["id", "name", "ticketsGenerated"],
     });
@@ -50,7 +50,6 @@ exports.generateRaffleNumbers = async (req, res) => {
         error: "Los números de sorteo ya fueron generados para este evento",
       });
 
-    /* 2️⃣  Consulta de usuarios válidos para el sorteo */
     const users = await User.findAll({
       where: { eventId, status: true, ticketsBought: { [Op.gt]: 0 } },
       order: [["code", "ASC"]],
@@ -59,7 +58,6 @@ exports.generateRaffleNumbers = async (req, res) => {
     if (!users.length)
       return res.status(404).json({ msg: "Sin usuarios para el evento" });
 
-    /* 3️⃣  Agrupar tickets por usuario/código */
     const grouped = {};
     let totalCupos = 0;
 
@@ -76,92 +74,96 @@ exports.generateRaffleNumbers = async (req, res) => {
       totalCupos += u.ticketsBought;
     }
 
-    /* 4️⃣  Calcular cantidad total de números y prefijos */
     const totalNumbers = totalCupos * numbersPerTicket;
-    const suffixLimit = Math.ceil(totalNumbers / MAX_PREFIXES);
-
-    /* 5️⃣  Generar lista completa de códigos */
-    const allCodes = [];
-
-    for (let prefixIndex = 0; allCodes.length < totalNumbers; prefixIndex++) {
-      const prefix = getLetterPrefix(prefixIndex);
-
-      for (let i = 1; i <= suffixLimit && allCodes.length < totalNumbers; i++) {
-        allCodes.push(`${prefix}${i}`);
-      }
-    }
-
-    shuffleArray(allCodes);
-
-    /* 6️⃣  Asignar los números a cada usuario */
     const raffleNumbers = [];
-    let idx = 0;
+    let finalCodes = [];
 
-    for (const code of Object.keys(grouped)) {
-      const { ticketsUser, dni, name, userId } = grouped[code];
-      const cantidad = ticketsUser * numbersPerTicket;
+    const MIN_CODES_FOR_RAFFLE = 260;
 
-      for (let i = 0; i < cantidad; i++) {
-        raffleNumbers.push({
-          number: allCodes[idx++],
-          code,
-          dni,
-          name,
-          userId,
-          eventId,
-        });
+    if (totalNumbers < MIN_CODES_FOR_RAFFLE) {
+      // 🔢 Algoritmo alternativo con números aleatorios simples con formato de 3 dígitos
+      const pad = (num) => num.toString().padStart(3, "0");
+
+      const availableNumbers = Array.from({ length: totalNumbers }, (_, i) =>
+        pad(i + 1)
+      );
+      shuffleArray(availableNumbers);
+
+      shuffleArray(availableNumbers);
+
+      let idx = 0;
+      for (const code of Object.keys(grouped)) {
+        const { ticketsUser, dni, name, userId } = grouped[code];
+        const cantidad = ticketsUser * numbersPerTicket;
+
+        for (let i = 0; i < cantidad; i++) {
+          raffleNumbers.push({
+            number: availableNumbers[idx++],
+            code,
+            dni,
+            name,
+            userId,
+            eventId,
+          });
+        }
+      }
+    } else {
+      // 🔠 Algoritmo con prefijos hasta "XX"
+      const base = Math.floor(totalNumbers / MAX_PREFIXES);
+      const remainder = totalNumbers % MAX_PREFIXES;
+
+      const allCodes = [];
+      for (let prefixIndex = 0; prefixIndex < MAX_PREFIXES; prefixIndex++) {
+        const prefix = getLetterPrefix(prefixIndex);
+        const count = prefixIndex < remainder ? base + 1 : base;
+
+        for (let i = 1; i <= count; i++) {
+          allCodes.push(`${prefix}${i}`);
+        }
+      }
+
+      finalCodes = allCodes.slice(0, totalNumbers);
+      shuffleArray(finalCodes);
+
+      let idx = 0;
+      for (const code of Object.keys(grouped)) {
+        const { ticketsUser, dni, name, userId } = grouped[code];
+        const cantidad = ticketsUser * numbersPerTicket;
+
+        for (let i = 0; i < cantidad; i++) {
+          raffleNumbers.push({
+            number: finalCodes[idx++],
+            code,
+            dni,
+            name,
+            userId,
+            eventId,
+          });
+        }
       }
     }
-    /* 7️⃣  Persistir en una transacción */
-    const transaction = await RaffleNumber.sequelize.transaction();
 
+    const transaction = await RaffleNumber.sequelize.transaction();
     try {
       await RaffleNumber.bulkCreate(raffleNumbers, { transaction });
       await event.update({ ticketsGenerated: true }, { transaction });
-
       await transaction.commit();
     } catch (error) {
       await transaction.rollback();
       throw error;
     }
 
-    /* 8️⃣  Respuesta */
     res.json({
       message: "Números generados correctamente",
       perTicket: numbersPerTicket,
       totalUsers: Object.keys(grouped).length,
       totalNumbers,
-      suffixLimit,
       lastCode: raffleNumbers.at(-1)?.number || null,
       preview: raffleNumbers.slice(0, 10),
     });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Error generando números aleatorios" });
-  }
-};
-// Consultar los tickets generados de todos los usuarios ingresando el ID de Evento
-exports.getRaffleNumbers = async (req, res) => {
-  const { eventId, code } = req.query;
-
-  if (!eventId) {
-    return res.status(400).json({ error: "Se requiere el eventId" });
-  }
-
-  try {
-    const where = { eventId };
-    if (code) where.code = code.toUpperCase();
-
-    const numbers = await RaffleNumber.findAll({
-      where,
-      order: [["code", "ASC"]],
-      attributes: ["number", "code", "dni", "name"],
-    });
-
-    res.json({ count: numbers.length, numbers });
-  } catch (error) {
-    console.error("Error al obtener números:", error);
-    res.status(500).json({ error: "Error interno al obtener los números" });
   }
 };
 
@@ -279,5 +281,143 @@ exports.getRaffleReport = async (req, res) => {
     res.status(500).json({
       error: "Error generando el reporte de números de rifa",
     });
+  }
+};
+
+// Consultar los tickets generados de todos los usuarios ingresando el ID de Evento
+exports.getRaffleNumbers = async (req, res) => {
+  const { eventId, code } = req.query;
+
+  if (!eventId) {
+    return res.status(400).json({ error: "Se requiere el eventId" });
+  }
+
+  try {
+    const where = { eventId };
+    if (code) where.code = code.toUpperCase();
+
+    const numbers = await RaffleNumber.findAll({
+      where,
+      order: [["code", "ASC"]],
+      attributes: ["number", "code", "dni", "name"],
+    });
+
+    res.json({ count: numbers.length, numbers });
+  } catch (error) {
+    console.error("Error al obtener números:", error);
+    res.status(500).json({ error: "Error interno al obtener los números" });
+  }
+};
+
+exports.exportSortedRaffleNumbersExcel = async (req, res) => {
+  const { eventId, code } = req.query;
+
+  if (!eventId) {
+    return res.status(400).json({ error: "Se requiere el eventId" });
+  }
+
+  try {
+    const where = { eventId };
+    if (code) where.code = code.toUpperCase();
+
+    const numbers = await RaffleNumber.findAll({
+      where,
+      order: [["code", "ASC"]],
+      attributes: ["number", "code", "dni", "name"],
+    });
+
+    // 🧠 Ordenar: A-Z, luego AA-XX, cada uno con sufijo ascendente
+    const sortedNumbers = numbers.sort((a, b) => {
+      const getParts = (str) => {
+        const match = str.match(/^([A-ZÑ]+)?(\d+)$/i);
+        if (!match) return ["", 0];
+        const prefix = match[1] || "";
+        const suffix = parseInt(match[2], 10);
+        return [prefix, suffix];
+      };
+
+      const [prefixA, suffixA] = getParts(a.number);
+      const [prefixB, suffixB] = getParts(b.number);
+
+      if (prefixA.length !== prefixB.length) {
+        return prefixA.length - prefixB.length;
+      }
+
+      const prefixCompare = prefixA.localeCompare(prefixB);
+      if (prefixCompare !== 0) return prefixCompare;
+
+      return suffixA - suffixB;
+    });
+
+    // 📘 Crear Excel
+    const workbook = new ExcelJS.Workbook();
+
+    // Hoja 1 - Tickets Ordenados
+    const worksheet = workbook.addWorksheet("Tickets Ordenados");
+    worksheet.columns = [
+      { header: "Número", key: "number", width: 12 },
+      { header: "Código", key: "code", width: 12 },
+      { header: "DNI", key: "dni", width: 12 },
+      { header: "Nombre", key: "name", width: 30 },
+    ];
+
+    sortedNumbers.forEach((ticket) => {
+      worksheet.addRow({
+        number: ticket.number,
+        code: ticket.code,
+        dni: ticket.dni,
+        name: ticket.name,
+      });
+    });
+
+    // Hoja 2 - Resumen por DNI
+    const resumenHoja = workbook.addWorksheet("Resumen por DNI");
+    resumenHoja.columns = [
+      { header: "DNI", key: "dni", width: 15 },
+      { header: "Nombre", key: "name", width: 30 },
+      { header: "Cantidad de Códigos", key: "cantidad", width: 20 },
+      { header: "Códigos", key: "codigos", width: 100 },
+    ];
+
+    // Agrupar por DNI
+    const resumenMap = new Map();
+
+    for (const ticket of numbers) {
+      const dni = ticket.dni;
+      if (!resumenMap.has(dni)) {
+        resumenMap.set(dni, {
+          dni,
+          name: ticket.name,
+          codigos: [ticket.number],
+        });
+      } else {
+        resumenMap.get(dni).codigos.push(ticket.number);
+      }
+    }
+
+    for (const resumen of resumenMap.values()) {
+      resumenHoja.addRow({
+        dni: resumen.dni,
+        name: resumen.name,
+        cantidad: resumen.codigos.length,
+        codigos: resumen.codigos.join(", "),
+      });
+    }
+
+    // 📤 Enviar Excel como descarga
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="reporte_tickets_evento_${eventId}.xlsx"`
+    );
+
+    await workbook.xlsx.write(res);
+    res.end();
+  } catch (error) {
+    console.error("Error al exportar Excel:", error);
+    res.status(500).json({ error: "Error interno al exportar Excel" });
   }
 };
