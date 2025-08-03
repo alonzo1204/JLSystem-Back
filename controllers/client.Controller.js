@@ -128,9 +128,8 @@ exports.loginClient = async (req, res) => {
 // ✅ 4. Obtener perfil
 exports.getClientProfile = async (req, res) => {
   try {
-    const { email } = req.params;
     const client = await Client.findOne({
-      where: { email },
+      where: { id: req.user.id },
       attributes: { exclude: ["password"] },
     });
     if (!client)
@@ -144,11 +143,10 @@ exports.getClientProfile = async (req, res) => {
 // ✅ 5. Editar perfil
 exports.updateClientProfile = async (req, res) => {
   try {
-    const { id } = req.params;
     const data = req.body;
     delete data.password;
 
-    const updated = await Client.update(data, { where: { id } });
+    const updated = await Client.update(data, { where: { id: req.user.id } });
     res.json({ message: "Perfil actualizado", updated });
   } catch (err) {
     res.status(500).json({ message: "Error al actualizar perfil" });
@@ -158,10 +156,9 @@ exports.updateClientProfile = async (req, res) => {
 // ✅ 6. Cambiar contraseña
 exports.changePassword = async (req, res) => {
   try {
-    const { id } = req.params;
     const { oldPassword, newPassword } = req.body;
+    const client = await Client.findByPk(req.user.id);
 
-    const client = await Client.findByPk(id);
     if (!client)
       return res.status(404).json({ message: "Cliente no encontrado" });
 
@@ -181,7 +178,11 @@ exports.changePassword = async (req, res) => {
 // ✅ 7. Consultar eventos donde participó por DNI
 exports.getClientParticipation = async (req, res) => {
   try {
-    const { dni } = req.params;
+    const client = await Client.findByPk(req.user.id);
+    const dni = client?.dni;
+
+    if (!dni) return res.status(404).json({ message: "DNI no disponible" });
+
     const participations = await User.findAll({
       where: { dni },
       include: ["Event"],
