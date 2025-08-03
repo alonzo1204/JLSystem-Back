@@ -8,6 +8,8 @@ require("./models/RaffleNumber");
 require("./models/admin");
 require("./models/product");
 require("./models/vehicle");
+require("./models/client");
+require("./models/emailVerification");
 
 const app = express();
 const corsOptions = {
@@ -41,6 +43,8 @@ app.use("/api/events", require("./routes/event.routes"));
 app.use("/api/products", require("./routes/product.routes"));
 app.use("/api/vehicles", require("./routes/vehicle.routes"));
 app.use("/api/auth", require("./routes/auth.routes"));
+app.use("/api/clients", require("./routes/client.routes"));
+
 
 
 const PORT = process.env.PORT || 3000;
