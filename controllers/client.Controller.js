@@ -48,7 +48,10 @@ exports.registerClient = async (req, res) => {
     });
 
     const token = crypto.randomBytes(32).toString("hex");
-    await EmailVerification.create({ email, token });
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24h desde ahora
+
+    await EmailVerification.create({ email, token, expiresAt });
+
 
     await sendVerificationEmail(email, token);
     res.json({
@@ -73,7 +76,8 @@ exports.verifyEmail = async (req, res) => {
     );
     await record.destroy();
 
-    res.redirect("https://jlvozpasala.com/login?verified=true");
+    res.redirect("http://localhost:4200/login?verified=true");
+
   } catch (err) {
     console.error("Error al verificar email:", err);
     res.status(500).send("Error interno");

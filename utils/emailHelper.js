@@ -9,7 +9,7 @@ const transporter = nodemailer.createTransport({
 });
 
 const sendVerificationEmail = async (email, token) => {
-  const verificationLink = `https://jlvozpasala.com/verify-email?token=${token}`;
+  const verificationLink = `${process.env.FRONTEND_URL}/verify-email?token=${token}`;
   const mailOptions = {
     from: `"JL • Rifas" <${process.env.MAIL_USER}>`,
     to: email,
@@ -17,12 +17,13 @@ const sendVerificationEmail = async (email, token) => {
     html: `
       <h2>¡Gracias por registrarte en JL Eventos!</h2>
       <p>Haz clic en el botón para verificar tu correo:</p>
-      <a href="${verificationLink}" style="padding:10px 20px; background:#f26100; color:white; text-decoration:none;">Verificar correo</a>
+      <a href="${verificationLink}" style="padding:10px 20px; background:#f26100; color:white; text-decoration:none; border-radius:4px;">Verificar correo</a>
       <p>O copia y pega este enlace: ${verificationLink}</p>
     `,
   };
 
   await transporter.sendMail(mailOptions);
 };
+
 
 module.exports = { sendVerificationEmail };
