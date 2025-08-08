@@ -5,6 +5,7 @@ const crypto = require("crypto");
 const Client = require("../models/client");
 const EmailVerification = require("../models/emailVerification");
 const User = require("../models/user");
+const Event = require("../models/event");
 const { sendVerificationEmail } = require("../utils/emailHelper");
 
 // ✅ 1. Registro de nuevo cliente con verificación
@@ -52,7 +53,6 @@ exports.registerClient = async (req, res) => {
 
     await EmailVerification.create({ email, token, expiresAt });
 
-
     await sendVerificationEmail(email, token);
     res.json({
       message: "Registro exitoso. Revisa tu correo para verificar tu cuenta.",
@@ -64,11 +64,13 @@ exports.registerClient = async (req, res) => {
 };
 
 // ✅ 2. Verificar cuenta por token
+// En tu servicio verifyEmail.js
 exports.verifyEmail = async (req, res) => {
   try {
     const { token } = req.query;
     const record = await EmailVerification.findOne({ where: { token } });
-    if (!record) return res.status(400).send("Token inválido o expirado.");
+    if (!record)
+      return res.status(400).json({ message: "Token inválido o expirado." });
 
     await Client.update(
       { isVerified: true },
@@ -76,11 +78,10 @@ exports.verifyEmail = async (req, res) => {
     );
     await record.destroy();
 
-    res.redirect("http://localhost:4200/login?verified=true");
-
+    return res.status(200).json({ message: "Correo verificado exitosamente." });
   } catch (err) {
-    console.error("Error al verificar email:", err);
-    res.status(500).send("Error interno");
+    console.error("❗ Error al verificar email:", err);
+    return res.status(500).json({ message: "Error interno del servidor." });
   }
 };
 
@@ -146,14 +147,27 @@ exports.getClientProfile = async (req, res) => {
 
 // ✅ 5. Editar perfil
 exports.updateClientProfile = async (req, res) => {
-  try {
-    const data = req.body;
-    delete data.password;
+  const { id } = req.params;
+  console.log("ID recibido:", id);
+  console.log("Body recibido:", req.body);
 
-    const updated = await Client.update(data, { where: { id: req.user.id } });
-    res.json({ message: "Perfil actualizado", updated });
-  } catch (err) {
-    res.status(500).json({ message: "Error al actualizar perfil" });
+  try {
+    const [updated] = await Client.update(req.body, {
+      where: { id },
+    });
+
+    console.log("Resultado de actualización:", updated);
+
+    if (updated) {
+      return res.json({ message: "Perfil actualizado" });
+    }
+
+    return res.status(404).json({
+      message: "Cliente no encontrado o sin cambios",
+    });
+  } catch (error) {
+    console.error("Error:", error);
+    return res.status(500).json({ error: error.message });
   }
 };
 
@@ -182,17 +196,19 @@ exports.changePassword = async (req, res) => {
 // ✅ 7. Consultar eventos donde participó por DNI
 exports.getClientParticipation = async (req, res) => {
   try {
-    const client = await Client.findByPk(req.user.id);
-    const dni = client?.dni;
-
-    if (!dni) return res.status(404).json({ message: "DNI no disponible" });
+    const { dni } = req.params;
 
     const participations = await User.findAll({
       where: { dni },
-      include: ["Event"],
+      include: [{
+        model: Event,
+        as: "event" // 👈 debe coincidir con el alias
+      }],
     });
+
     res.json(participations);
   } catch (err) {
+    console.error("❌ Sequelize Error:", err);
     res.status(500).json({ message: "Error al consultar participaciones" });
   }
 };
