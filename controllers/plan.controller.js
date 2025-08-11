@@ -35,3 +35,14 @@ exports.toggle = async (req, res) => {
     res.json({ message: "Estado actualizado", isActive: plan.isActive });
   } catch (err) { res.status(500).json({ message: err.message }); }
 };
+
+exports.delete = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const deleted = await Plan.destroy({ where: { id } });
+    if (!deleted) return res.status(404).json({ message: "Plan no encontrado" });
+    res.json({ message: "Plan eliminado" });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+};
