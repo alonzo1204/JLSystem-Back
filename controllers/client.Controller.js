@@ -131,17 +131,48 @@ exports.loginClient = async (req, res) => {
 };
 
 // ✅ 4. Obtener perfil
+// GET /clients/profile/:id
 exports.getClientProfile = async (req, res) => {
   try {
-    const client = await Client.findOne({
-      where: { id: req.user.id },
-      attributes: { exclude: ["password"] },
-    });
+    const isAdmin = req.user?.role === "admin";
+    const paramId = Number(req.params.id);
+    const userId = Number(req.user?.id);
+
+    if (!Number.isFinite(paramId)) {
+      return res.status(400).json({ message: "ID inválido" });
+    }
+
+    // Si es admin, siempre usa el :id de la ruta
+    // Si es client, permite ver su propio id (o usa /profile/me)
+    const targetId = isAdmin ? paramId : paramId || userId;
+
+    // Si es client y envió un :id distinto al suyo, puedes bloquear aquí:
+    if (!isAdmin && paramId && paramId !== userId) {
+      return res.status(403).json({ message: "No autorizado" });
+    }
+
+    const client = await Client.findByPk(targetId);
     if (!client)
       return res.status(404).json({ message: "Cliente no encontrado" });
-    res.json(client);
+
+    return res.json({ client });
   } catch (err) {
-    res.status(500).json({ message: "Error al obtener perfil" });
+    console.error("Error getClientProfile:", err);
+    return res.status(500).json({ message: "Error interno al obtener perfil" });
+  }
+};
+
+// ✅ 4. Obtener perfil
+// GET /clients/profile/me
+exports.getMyProfile = async (req, res) => {
+  try {
+    const client = await Client.findByPk(Number(req.user?.id));
+    if (!client)
+      return res.status(404).json({ message: "Cliente no encontrado" });
+    return res.json({ client });
+  } catch (err) {
+    console.error("Error getMyProfile:", err);
+    return res.status(500).json({ message: "Error interno" });
   }
 };
 
