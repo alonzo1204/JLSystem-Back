@@ -62,6 +62,18 @@ const Client = sequelize.define(
       type: DataTypes.TEXT,
       allowNull: true,
     },
+    isActive: {
+      type: DataTypes.BOOLEAN,
+      defaultValue: true,
+    },
+    deactivatedAt: {
+      type: DataTypes.DATE,
+      allowNull: true,
+    },
+    deactivationReason: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+    },
   },
   {
     timestamps: true,

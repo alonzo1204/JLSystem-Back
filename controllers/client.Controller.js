@@ -200,10 +200,12 @@ exports.getClientParticipation = async (req, res) => {
 
     const participations = await User.findAll({
       where: { dni },
-      include: [{
-        model: Event,
-        as: "event" // 👈 debe coincidir con el alias
-      }],
+      include: [
+        {
+          model: Event,
+          as: "event", // 👈 debe coincidir con el alias
+        },
+      ],
     });
 
     res.json(participations);
@@ -269,5 +271,56 @@ exports.resendVerificationEmail = async (req, res) => {
   } catch (error) {
     console.error("Error al reenviar correo de verificación:", error);
     res.status(500).json({ error: "Error interno al reenviar correo" });
+  }
+};
+
+// ✅ 11. Desactivar cuenta del propio usuario
+exports.deactivateSelf = async (req, res) => {
+  const { id } = req.params;
+  const { currentPassword, reason } = req.body;
+
+  try {
+    const client = await Client.findByPk(id);
+    if (!client)
+      return res.status(404).json({ error: "Cliente no encontrado" });
+
+    // Si usas hash de password
+    const ok = await bcrypt.compare(currentPassword || "", client.passwordHash);
+    if (!ok)
+      return res.status(400).json({ error: "Contraseña actual incorrecta" });
+
+    await client.update({
+      isActive: false,
+      deactivatedAt: new Date(),
+      deactivationReason: reason || null,
+    });
+
+    return res.json({ message: "Cuenta desactivada correctamente" });
+  } catch (err) {
+    console.error("Error desactivando cuenta:", err);
+    return res
+      .status(500)
+      .json({ error: "Error interno al desactivar cuenta" });
+  }
+};
+
+// ✅ 12. Reactivar (si procede)
+exports.reactivateSelf = async (req, res) => {
+  const { id } = req.params;
+  try {
+    const client = await Client.findByPk(id);
+    if (!client)
+      return res.status(404).json({ error: "Cliente no encontrado" });
+
+    await client.update({
+      isActive: true,
+      deactivatedAt: null,
+      deactivationReason: null,
+    });
+
+    return res.json({ message: "Cuenta reactivada" });
+  } catch (err) {
+    console.error("Error reactivando cuenta:", err);
+    return res.status(500).json({ error: "Error interno al reactivar" });
   }
 };
