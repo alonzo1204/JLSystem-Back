@@ -13,7 +13,7 @@ router.post("/resend-verification", controller.resendVerificationEmail);
 // Rutas protegidas por token del cliente
 router.patch("/profile/:id/deactivate", verifyClientOrAdmin, controller.deactivateSelf);
 router.patch("/profile/:id/reactivate", verifyClientOrAdmin, controller.reactivateSelf);
-router.get("/profile/:email", verifyClientOrAdmin, controller.getClientProfile);
+router.get("/profile/:id", verifyClientOrAdmin, controller.getClientProfile);
 router.put("/profile/:id", verifyClientOrAdmin, controller.updateClientProfile);
 router.put("/change-password/:id", verifyClientOrAdmin, controller.changePassword);
 router.get(
