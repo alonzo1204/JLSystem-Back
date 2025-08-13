@@ -81,7 +81,10 @@ exports.verifyEmail = async (req, res) => {
     if (!record)
       return res.status(400).json({ message: "Token inválido o expirado." });
 
-    await Client.update({ isVerified: true }, { where: { email: record.email } });
+    await Client.update(
+      { isVerified: true },
+      { where: { email: record.email } }
+    );
     await record.destroy();
 
     return res.json({ message: "Correo verificado exitosamente." });
@@ -134,7 +137,8 @@ exports.loginClient = async (req, res) => {
 exports.getClientProfile = async (req, res) => {
   try {
     const id = Number(req.params.id);
-    if (!Number.isFinite(id)) return res.status(400).json({ message: "ID inválido" });
+    if (!Number.isFinite(id))
+      return res.status(400).json({ message: "ID inválido" });
 
     const client = await Client.findByPk(id);
     if (!client)
@@ -165,7 +169,8 @@ exports.getMyProfile = async (req, res) => {
 exports.updateClientProfile = async (req, res) => {
   try {
     const id = Number(req.params.id);
-    if (!Number.isFinite(id)) return res.status(400).json({ message: "ID inválido" });
+    if (!Number.isFinite(id))
+      return res.status(400).json({ message: "ID inválido" });
 
     // Solo campos permitidos:
     const body = pick(req.body, [
@@ -199,7 +204,8 @@ exports.updateClientProfile = async (req, res) => {
 exports.changePassword = async (req, res) => {
   try {
     const id = Number(req.params.id);
-    if (!Number.isFinite(id)) return res.status(400).json({ message: "ID inválido" });
+    if (!Number.isFinite(id))
+      return res.status(400).json({ message: "ID inválido" });
 
     const isAdmin = req.user?.role === "admin";
     const oldPassword = req.body.oldPassword || req.body.currentPassword || "";
@@ -215,7 +221,9 @@ exports.changePassword = async (req, res) => {
     if (!isAdmin) {
       const ok = await bcrypt.compare(oldPassword, client.password);
       if (!ok)
-        return res.status(400).json({ message: "Contraseña actual incorrecta" });
+        return res
+          .status(400)
+          .json({ message: "Contraseña actual incorrecta" });
     }
 
     const hashed = await bcrypt.hash(newPassword, 10);
@@ -242,7 +250,9 @@ exports.getClientParticipation = async (req, res) => {
     return res.json(participations);
   } catch (err) {
     console.error("❌ Sequelize Error:", err);
-    return res.status(500).json({ message: "Error al consultar participaciones" });
+    return res
+      .status(500)
+      .json({ message: "Error al consultar participaciones" });
   }
 };
 
@@ -256,7 +266,9 @@ exports.getAllClients = async (req, res) => {
     return res.json(clients);
   } catch (error) {
     console.error("Error al obtener clientes:", error);
-    return res.status(500).json({ message: "Error al obtener la lista de clientes" });
+    return res
+      .status(500)
+      .json({ message: "Error al obtener la lista de clientes" });
   }
 };
 
@@ -264,7 +276,8 @@ exports.getAllClients = async (req, res) => {
 exports.deleteClient = async (req, res) => {
   try {
     const id = Number(req.params.id);
-    if (!Number.isFinite(id)) return res.status(400).json({ message: "ID inválido" });
+    if (!Number.isFinite(id))
+      return res.status(400).json({ message: "ID inválido" });
 
     const deleted = await Client.destroy({ where: { id } });
     if (!deleted) {
@@ -273,7 +286,9 @@ exports.deleteClient = async (req, res) => {
     return res.json({ message: "Cliente eliminado correctamente" });
   } catch (error) {
     console.error("Error al eliminar cliente:", error);
-    return res.status(500).json({ message: "Error interno al eliminar cliente" });
+    return res
+      .status(500)
+      .json({ message: "Error interno al eliminar cliente" });
   }
 };
 
@@ -283,7 +298,8 @@ exports.resendVerificationEmail = async (req, res) => {
     const { email } = req.body;
 
     const client = await Client.findOne({ where: { email } });
-    if (!client) return res.status(404).json({ message: "Cliente no encontrado" });
+    if (!client)
+      return res.status(404).json({ message: "Cliente no encontrado" });
     if (client.isVerified)
       return res.status(400).json({ message: "La cuenta ya fue verificada" });
 
@@ -294,7 +310,9 @@ exports.resendVerificationEmail = async (req, res) => {
     return res.json({ message: "Correo de verificación reenviado con éxito" });
   } catch (error) {
     console.error("Error al reenviar correo de verificación:", error);
-    return res.status(500).json({ message: "Error interno al reenviar correo" });
+    return res
+      .status(500)
+      .json({ message: "Error interno al reenviar correo" });
   }
 };
 
@@ -303,13 +321,15 @@ exports.resendVerificationEmail = async (req, res) => {
 exports.deactivateSelf = async (req, res) => {
   try {
     const id = Number(req.params.id);
-    if (!Number.isFinite(id)) return res.status(400).json({ message: "ID inválido" });
+    if (!Number.isFinite(id))
+      return res.status(400).json({ message: "ID inválido" });
 
     const isAdmin = req.user?.role === "admin";
     const currentPassword = req.body?.currentPassword || "";
 
     const client = await Client.findByPk(id);
-    if (!client) return res.status(404).json({ message: "Cliente no encontrado" });
+    if (!client)
+      return res.status(404).json({ message: "Cliente no encontrado" });
 
     if (client.isActive === false) {
       return res.status(409).json({ message: "La cuenta ya está desactivada" });
@@ -318,12 +338,19 @@ exports.deactivateSelf = async (req, res) => {
     if (!isAdmin) {
       let ok = false;
       try {
-        ok = await bcrypt.compare(String(currentPassword), String(client.password));
+        ok = await bcrypt.compare(
+          String(currentPassword),
+          String(client.password)
+        );
       } catch {
-        return res.status(400).json({ message: "Formato de contraseña inválido" });
+        return res
+          .status(400)
+          .json({ message: "Formato de contraseña inválido" });
       }
       if (!ok)
-        return res.status(400).json({ message: "Contraseña actual incorrecta" });
+        return res
+          .status(400)
+          .json({ message: "Contraseña actual incorrecta" });
     }
 
     await client.update({
@@ -335,7 +362,9 @@ exports.deactivateSelf = async (req, res) => {
     return res.json({ message: "Cuenta desactivada correctamente" });
   } catch (err) {
     console.error("Error desactivando cuenta:", err);
-    return res.status(500).json({ message: "Error interno al desactivar cuenta" });
+    return res
+      .status(500)
+      .json({ message: "Error interno al desactivar cuenta" });
   }
 };
 
@@ -344,10 +373,12 @@ exports.deactivateSelf = async (req, res) => {
 exports.reactivateSelf = async (req, res) => {
   try {
     const id = Number(req.params.id);
-    if (!Number.isFinite(id)) return res.status(400).json({ message: "ID inválido" });
+    if (!Number.isFinite(id))
+      return res.status(400).json({ message: "ID inválido" });
 
     const client = await Client.findByPk(id);
-    if (!client) return res.status(404).json({ message: "Cliente no encontrado" });
+    if (!client)
+      return res.status(404).json({ message: "Cliente no encontrado" });
 
     if (client.isActive === true) {
       return res.status(409).json({ message: "La cuenta ya está activa" });
@@ -363,5 +394,38 @@ exports.reactivateSelf = async (req, res) => {
   } catch (err) {
     console.error("Error reactivando cuenta:", err);
     return res.status(500).json({ message: "Error interno al reactivar" });
+  }
+};
+
+//  13) Buscar cliente por DNI (devuelve nombre)
+// GET /clients/lookup/:dni   (recomendado: solo ADMIN)
+exports.getClientNameByDni = async (req, res) => {
+  try {
+    const { dni } = req.params;
+
+    // valida DNI básico (ajusta si usas otra longitud)
+    if (!/^\d{6,12}$/.test(String(dni)))
+      return res.status(400).json({ message: "DNI inválido" });
+
+    const client = await Client.findOne({
+      where: { dni },
+      attributes: ["id", "firstName", "lastName", "dni", "email"], // lo mínimo
+    });
+
+    if (!client) return res.status(404).json({ message: "No encontrado" });
+
+    const fullName = `${client.firstName} ${client.lastName}`.trim();
+
+    return res.json({
+      id: client.id,
+      dni: client.dni,
+      firstName: client.firstName,
+      lastName: client.lastName,
+      fullName,
+      email: client.email, // si no lo quieres, elimínalo
+    });
+  } catch (err) {
+    console.error("Error getClientNameByDni:", err);
+    return res.status(500).json({ message: "Error interno" });
   }
 };
