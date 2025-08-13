@@ -26,5 +26,6 @@ router.get(
 // Rutas de administración protegidas
 router.get("/", verifyAdmin, controller.getAllClients);
 router.delete("/:id", verifyAdmin, controller.deleteClient);
+router.get("/lookup/:dni", verifyAdmin, controller.getClientNameByDni);
 
 module.exports = router;
