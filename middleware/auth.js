@@ -34,16 +34,14 @@ const verifyClient = (req, res, next) => {
   });
 };
 
-/* Admin o el mismo cliente de :id */
+/* Admin O Client (cualquiera de los dos) */
 const verifyClientOrAdmin = (req, res, next) => {
   return verifyToken(req, res, () => {
-    const isAdmin = req.user?.role === "admin";
-    const paramId = Number(req.params.id);
-    const sameClient = Number.isFinite(paramId) && Number(req.user?.id) === paramId;
-
-    if (isAdmin || sameClient) return next();
+    const role = req.user?.role;
+    if (role === "admin" || role === "client") return next();
     return res.status(403).json({ message: "No autorizado" });
   });
 };
+
 
 module.exports = { verifyToken, verifyAdmin, verifyClient, verifyClientOrAdmin };
