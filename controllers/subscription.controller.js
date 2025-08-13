@@ -181,45 +181,46 @@ exports.listAll = async (req, res) => {
 // 2) Listar CLIENTES que tienen al menos una suscripción (opcional filtrar por estado) [ADMIN]
 exports.listClientsWithSubscriptions = async (req, res) => {
   try {
-    const { status } = req.query; // "active" | "canceled" | "expired"
     const now = new Date();
 
-    let subWhere = {};
-    if (status === "active") {
-      subWhere = {
+    const activeSubs = await Subscription.findAll({
+      where: {
         status: "active",
         startAt: { [Op.lte]: now },
         endAt: { [Op.gte]: now },
-      };
-    } else if (status === "canceled") {
-      subWhere = { status: "canceled" };
-    } else if (status === "expired") {
-      subWhere = { status: { [Op.ne]: "canceled" }, endAt: { [Op.lt]: now } };
-    }
-
-    const clients = await Client.findAll({
+      },
       include: [
         {
-          model: Subscription,
-          where: subWhere,
-          required: true, // INNER JOIN: sólo clientes con suscripciones
-          separate: true, // saca las subs a query aparte
-          limit: 1, // devuelve la ÚLTIMA
-          order: [["startAt", "DESC"]],
-          include: [{ model: Plan }],
+          model: Plan,
+          attributes: [
+            "id",
+            "code",
+            "name",
+            "interval",
+            "intervalCount",
+            "price",
+            "currency",
+            "isActive",
+            "createdAt",
+            "updatedAt",
+          ],
+        },
+        {
+          model: Client,
+          attributes: ["id", "firstName", "lastName", "email", "dni"],
         },
       ],
-      order: [["createdAt", "DESC"]],
+      order: [["startAt", "DESC"]],
     });
 
-    res.json(clients);
+    res.json(activeSubs);
   } catch (err) {
     console.error(err);
-    res
-      .status(500)
-      .json({ message: "Error al listar clientes con suscripciones" });
+    res.status(500).json({ message: "Error al listar suscripciones activas" });
   }
 };
+
+
 
 // 3) Actualizar/editar una suscripción (cambiar plan/fechas/estado/autoRenew) [ADMIN]
 exports.update = async (req, res) => {
@@ -298,20 +299,37 @@ exports.destroy = async (req, res) => {
 // 5) Listar sólo canceladas (atajo; equivalente a ?status=canceled) [ADMIN]
 exports.listCanceled = async (req, res) => {
   try {
-    const rows = await Subscription.findAll({
-      where: { status: "canceled" },
+    const canceledSubs = await Subscription.findAll({
+      where: {
+        status: "canceled",
+      },
       include: [
+        {
+          model: Plan,
+          attributes: [
+            "id",
+            "code",
+            "name",
+            "interval",
+            "intervalCount",
+            "price",
+            "currency",
+            "isActive",
+            "createdAt",
+            "updatedAt",
+          ],
+        },
         {
           model: Client,
           attributes: ["id", "firstName", "lastName", "email", "dni"],
         },
-        { model: Plan, attributes: ["id", "name", "code"] },
       ],
-      order: [["canceledAt", "DESC"]],
+      order: [["createdAt", "DESC"]],
     });
-    res.json(rows);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ message: "Error al listar canceladas" });
+
+    res.json(canceledSubs);
+  } catch (error) {
+    console.error("Error listing canceled subscriptions:", error);
+    res.status(500).json({ error: "Error listing canceled subscriptions" });
   }
 };
