@@ -26,7 +26,7 @@ exports.create = async (req, res) => {
   try {
     const { clientId, planId, planCode, startAt } = req.body;
 
-    // 🔧 define la URL del comprobante desde el body (con alias)
+    // alias para la URL del comprobante
     const receiptUrl =
       req.body?.receiptImageUrl ??
       req.body?.paymentImageUrl ??
@@ -34,14 +34,34 @@ exports.create = async (req, res) => {
       null;
 
     const client = await Client.findByPk(clientId);
-    if (!client)
+    if (!client) {
       return res.status(404).json({ message: "Cliente no encontrado" });
+    }
+
+    // ✅ Solo clientes verificados pueden crear suscripción
+    // Soporta varios posibles nombres de bandera de verificación:
+    const isVerified =
+      client.isVerified === true ||
+      client.verified === true ||
+      client.emailVerified === true ||
+      client.accountVerified === true ||
+      (!!client.verifiedAt && client.verifiedAt !== null);
+
+    if (!isVerified) {
+      return res.status(403).json({
+        message:
+          "La cuenta del cliente no está verificada. Por favor verifique su cuenta para continuar.",
+        code: "CLIENT_NOT_VERIFIED",
+      });
+    }
 
     const plan = planId
       ? await Plan.findByPk(planId)
       : await Plan.findOne({ where: { code: planCode, isActive: true } });
-    if (!plan)
+
+    if (!plan) {
       return res.status(404).json({ message: "Plan no encontrado o inactivo" });
+    }
 
     const start = startAt ? new Date(startAt) : new Date();
     const end = addInterval(start, plan.interval, plan.intervalCount);
@@ -54,7 +74,7 @@ exports.create = async (req, res) => {
       status: "pending_validation",
       paymentValidated: false,
       autoRenew: true,
-      receiptImageUrl: receiptUrl, // 👈 ya definida
+      receiptImageUrl: receiptUrl,
     });
 
     return res.json({
@@ -443,11 +463,9 @@ exports.update = async (req, res) => {
     if (recalcEnd || planId || planCode || startAt) {
       const plan = sub.Plan || (await Plan.findByPk(sub.planId));
       if (!plan) {
-        return res
-          .status(400)
-          .json({
-            message: "No se pudo resolver el plan para recalcular endAt",
-          });
+        return res.status(400).json({
+          message: "No se pudo resolver el plan para recalcular endAt",
+        });
       }
       const base = sub.startAt || new Date();
       sub.endAt = addInterval(base, plan.interval, plan.intervalCount);
