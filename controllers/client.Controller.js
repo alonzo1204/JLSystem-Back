@@ -409,7 +409,7 @@ exports.getClientNameByDni = async (req, res) => {
 
     const client = await Client.findOne({
       where: { dni },
-      attributes: ["id", "firstName", "lastName", "dni", "email"], // lo mínimo
+      attributes: ["id", "firstName", "lastName", "dni", "email", "isVerified"], // lo mínimo
     });
 
     if (!client) return res.status(404).json({ message: "No encontrado" });
@@ -422,10 +422,68 @@ exports.getClientNameByDni = async (req, res) => {
       firstName: client.firstName,
       lastName: client.lastName,
       fullName,
-      email: client.email, // si no lo quieres, elimínalo
+      email: client.email,
+      isVerified: client.isVerified, // si no lo quieres, elimínalo
     });
   } catch (err) {
     console.error("Error getClientNameByDni:", err);
     return res.status(500).json({ message: "Error interno" });
+  }
+};
+
+// ✅ Admin: verificar cuenta de un cliente (sin token)
+exports.adminVerifyClient = async (req, res) => {
+  try {
+    const id = req.params.id;
+    const client = await Client.findByPk(id);
+    if (!client)
+      return res
+        .status(404)
+        .json({ ok: false, message: "Cliente no encontrado" });
+
+    // Marca verificado (usa el campo que ya tengas; asumo isVerified)
+    client.isVerified = true;
+
+    // Si tienes verifiedAt en el modelo, descomenta:
+    // client.verifiedAt = new Date();
+
+    await client.save();
+    return res.json({
+      ok: true,
+      message: "Cuenta verificada por admin",
+      client,
+    });
+  } catch (err) {
+    console.error("adminVerifyClient error:", err);
+    return res
+      .status(500)
+      .json({ ok: false, message: "Error al verificar cuenta" });
+  }
+};
+
+// (Opcional) Admin: revertir verificación
+exports.adminUnverifyClient = async (req, res) => {
+  try {
+    const id = req.params.id;
+    const client = await Client.findByPk(id);
+    if (!client)
+      return res
+        .status(404)
+        .json({ ok: false, message: "Cliente no encontrado" });
+
+    client.isVerified = false;
+    // if (client.verifiedAt) client.verifiedAt = null;
+
+    await client.save();
+    return res.json({
+      ok: true,
+      message: "Cuenta desverificada por admin",
+      client,
+    });
+  } catch (err) {
+    console.error("adminUnverifyClient error:", err);
+    return res
+      .status(500)
+      .json({ ok: false, message: "Error al desverificar cuenta" });
   }
 };
