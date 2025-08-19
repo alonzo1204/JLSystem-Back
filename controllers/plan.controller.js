@@ -46,3 +46,26 @@ exports.delete = async (req, res) => {
     res.status(500).json({ message: err.message });
   }
 };
+
+exports.activeList = async (req, res) => {
+  try {
+    const plans = await Plan.findAll({
+      where: { isActive: true },
+      order: [["price", "ASC"]],
+    });
+    res.json(plans);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+};
+
+exports.getById = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const plan = await Plan.findByPk(id);
+    if (!plan) return res.status(404).json({ message: "Plan no encontrado" });
+    res.json(plan);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+};
