@@ -12,14 +12,16 @@ router.get("/client/:id",        verifyClientOrAdmin, subCtrl.listByClient);
 
 // --------- NUEVOS (ADMIN) ---------
 router.get("/",           verifyAdmin, subCtrl.listAll);                    // ?status=active|canceled|expired&q=texto&limit=50&offset=0
-router.get("/clients",    verifyAdmin, subCtrl.listClientsWithSubscriptions); // ?status=...
+router.get("/active-clients",    verifyAdmin, subCtrl.listClientsWithSubscriptions); // ?status=true
+router.get("/pending-clients",    verifyAdmin, subCtrl.listClientsWithPendingSubscriptions); 
+router.post("/:id/validate-payment", verifyAdmin, subCtrl.validatePayment);
 router.get("/canceled",   verifyAdmin, subCtrl.listCanceled);
 
-router.put("/:id",        verifyAdmin, subCtrl.update); // editar
-router.delete("/:id",     verifyAdmin, subCtrl.destroy); // eliminar
+router.put("/:id",        verifyClientOrAdmin, subCtrl.update); // editar
+router.delete("/:id",     verifyClientOrAdmin, subCtrl.destroy); // eliminar
 
 // Acciones admin ya existentes
-router.post("/:id/cancel", verifyAdmin, subCtrl.cancel);
-router.post("/:id/renew",  verifyAdmin, subCtrl.renew);
+router.post("/:id/cancel", verifyClientOrAdmin, subCtrl.cancel);
+router.post("/:id/renew",  verifyClientOrAdmin, subCtrl.renew);
 
 module.exports = router;

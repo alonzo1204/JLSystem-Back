@@ -18,7 +18,19 @@ const Event = sequelize.define("Event", {
   ticketsPerSlot: { type: DataTypes.INTEGER, allowNull: false },
   imageUrl: DataTypes.STRING,
   status: { type: DataTypes.BOOLEAN, defaultValue: false },
-  ticketsGenerated: { type: DataTypes.BOOLEAN, defaultValue: false }
+  ticketsGenerated: { type: DataTypes.BOOLEAN, defaultValue: false },
+  accessType: {
+    type: DataTypes.STRING(20),
+    allowNull: false,
+    defaultValue: "public",
+    validate: { isIn: [["public", "subs_and_public", "subs_only"]] },
+  },
+  autoEnrollAnchor: {
+    type: DataTypes.STRING(20),
+    allowNull: false,
+    defaultValue: "event_start",
+    validate: { isIn: [["event_start", "now"]] },
+  },
 });
 
 module.exports = Event;

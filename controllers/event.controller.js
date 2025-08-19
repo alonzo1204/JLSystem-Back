@@ -2,13 +2,21 @@ const { Op } = require("sequelize");
 const Event = require("../models/event");
 const User = require("../models/user");
 const ExcelJS = require("exceljs");
+const {
+  autoEnrollSubscribersForEvent,
+} = require("../services/autoEnroll.service");
 
 exports.create = async (req, res) => {
   try {
-    const event = await Event.create(req.body);
-    res.status(201).json(event);
+    const created = await Event.create(req.body);
+
+    // disparar en background
+    setImmediate(() => autoEnrollSubscribersForEvent(created.id));
+
+    res.json(created);
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    console.error("createEvent:", err);
+    res.status(500).json({ message: "Error al crear evento" });
   }
 };
 
@@ -39,7 +47,7 @@ exports.update = async (req, res) => {
     const allEvents = await Event.findAll({
       order: [["id", "ASC"]],
     });
-
+    setImmediate(() => autoEnrollSubscribersForEvent(id));
     res.json({
       msg: "Updated",
       data: allEvents,
@@ -224,8 +232,6 @@ exports.getUserTicketSummary = async (req, res) => {
   }
 };
 
-
-
 exports.exportUserTicketSummary = async (req, res) => {
   const eventId = req.params.id;
 
@@ -292,7 +298,10 @@ exports.exportUserTicketSummary = async (req, res) => {
       "Content-Disposition",
       `attachment; filename=Resumen_Evento_${event.name}.xlsx`
     );
-    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
 
     await workbook.xlsx.write(res);
     res.end();
