@@ -6,81 +6,86 @@ const {
   autoEnrollSubscribersForEvent,
 } = require("../services/autoEnroll.service");
 
+function shouldAutoEnroll(ev) {
+  return ["subs_only", "subs_and_public"].includes(ev.accessType);
+}
+
 exports.create = async (req, res) => {
   try {
     const created = await Event.create(req.body);
 
-    // disparar en background
-    setImmediate(() => autoEnrollSubscribersForEvent(created.id));
+    // Solo si el evento admite suscriptores
+    if (shouldAutoEnroll(created)) {
+      setImmediate(() => autoEnrollSubscribersForEvent(created.id));
+    }
 
-    res.json(created);
+    // Devuelve el evento creado
+    return res.json(created);
   } catch (err) {
     console.error("createEvent:", err);
-    res.status(500).json({ message: "Error al crear evento" });
+    return res.status(500).json({ message: "Error al crear evento" });
   }
 };
 
 exports.findAll = async (_, res) => {
-  const events = await Event.findAll({
-    order: [["id", "DESC"]], // más recientes primero
-  });
-  res.json(events);
+  const events = await Event.findAll({ order: [["id", "DESC"]] });
+  return res.json(events);
 };
 
 exports.findOne = async (req, res) => {
   const event = await Event.findByPk(req.params.id);
   if (!event) return res.status(404).json({ msg: "Not found" });
-  res.json(event);
+  return res.json(event);
 };
 
 exports.update = async (req, res) => {
   try {
-    const [rows] = await Event.update(req.body, {
-      where: { id: req.params.id },
-    });
+    const id = Number(req.params.id);
+    const event = await Event.findByPk(id);
+    if (!event) return res.status(404).json({ msg: "Not found" });
 
-    if (!rows) {
-      return res.status(404).json({ msg: "Not found" });
+    // Guarda valores “antes” por si quieres condicionar por cambios
+    const prev = {
+      accessType: event.accessType,
+      startDate: event.startDate,
+      price: event.price,
+      ticketsPerSlot: event.ticketsPerSlot,
+      autoEnrollAnchor: event.autoEnrollAnchor,
+    };
+
+    await event.update(req.body);
+
+    // Regla: si el evento admite suscriptores, auto-enrolamos.
+    // (Con tu índice único (eventId,dni) + ignoreDuplicates no duplicará.)
+    if (shouldAutoEnroll(event)) {
+      setImmediate(() => autoEnrollSubscribersForEvent(event.id));
     }
 
-    // Luego de actualizar, obtengo la lista completa ordenada por ID ascendente
-    const allEvents = await Event.findAll({
-      order: [["id", "ASC"]],
-    });
-    setImmediate(() => autoEnrollSubscribersForEvent(id));
-    res.json({
-      msg: "Updated",
-      data: allEvents,
-    });
+    return res.json({ msg: "Updated", event });
   } catch (error) {
     console.error("Error al actualizar el evento:", error);
-    res.status(500).json({ error: "Error interno al actualizar" });
+    return res.status(500).json({ error: "Error interno al actualizar" });
   }
 };
 
 exports.remove = async (req, res) => {
   try {
     const rows = await Event.destroy({ where: { id: req.params.id } });
-
-    if (rows) {
-      return res.json({ msg: "Deleted" });
-    } else {
-      return res.status(404).json({ msg: "Event not found" });
-    }
+    if (rows) return res.json({ msg: "Deleted" });
+    return res.status(404).json({ msg: "Event not found" });
   } catch (error) {
-    // Si hay error por claves foráneas (usuarios registrados, etc.)
     if (error.name === "SequelizeForeignKeyConstraintError") {
       return res.status(409).json({
         error:
           "No se puede eliminar el evento porque tiene usuarios registrados.",
       });
     }
-
-    // Otros errores (desconocidos)
     console.error("Error al eliminar el evento:", error);
-    return res.status(500).json({
-      error: "Error interno al eliminar el evento. Intenta nuevamente.",
-    });
+    return res
+      .status(500)
+      .json({
+        error: "Error interno al eliminar el evento. Intenta nuevamente.",
+      });
   }
 };
 

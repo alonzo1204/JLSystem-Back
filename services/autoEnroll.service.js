@@ -8,8 +8,32 @@ const Subscription = require("../models/subscription");
 
 const genCode = () => Math.random().toString(36).slice(2, 8).toUpperCase();
 
+/** Helpers **/
+function pickLocation(c = {}) {
+  // Escoge la mejor “dirección/ubicación” disponible del cliente
+  const candidates = [
+    c.address,
+    c.location,
+    c.address1,
+    c.addressLine1,
+    [c.street, c.city, c.district].filter(Boolean).join(", "),
+  ]
+    .map((v) => (typeof v === "string" ? v.trim() : ""))
+    .filter(Boolean);
+
+  return candidates[0] || "";
+}
+
+function eventUnitPrice(ev = {}) {
+  // Ajusta estos nombres si tu modelo de Evento usa otro campo
+  const priceLike =
+    ev.price ?? ev.ticketPrice ?? ev.amount ?? ev.cost ?? ev.basePrice ?? 0;
+  const n = Number(priceLike);
+  return Number.isFinite(n) ? n : 0;
+}
+
 /**
- * Enrola a TODOS los suscriptores vigentes en un evento concreto (por eventId).
+ * Enrola a TODOS los suscriptores vigentes en un evento dado.
  */
 async function autoEnrollSubscribersForEvent(eventId) {
   const event = await Event.findByPk(eventId);
@@ -34,6 +58,8 @@ async function autoEnrollSubscribersForEvent(eventId) {
 
   const nowIso = new Date().toISOString();
   const ticketsForSub = Math.max(1, Number(event.ticketsPerSlot || 1));
+  const unit = eventUnitPrice(event);
+  const totalPerUser = unit * ticketsForSub;
 
   const rows = subs
     .map((s) => {
@@ -45,14 +71,14 @@ async function autoEnrollSubscribersForEvent(eventId) {
         lastName: c.lastName || "",
         dni: String(c.dni),
         phone: c.phone || "",
-        location: c.address || c.location || "",
+        location: pickLocation(c),
 
-        amountPaid: 0,
+        amountPaid: totalPerUser, // 👈 precio del evento × tickets
         partialAmountPaid: 0,
         paymentImage: null,
-        hasPaid: false,
+        hasPaid: unit > 0, // 👈 marcado como pagado (beneficio de suscripción)
 
-        status: true, // viene de suscriptor validado
+        status: true, // confirmado
         ticketsBought: ticketsForSub,
         code: genCode(),
         eventId: event.id,
@@ -61,7 +87,11 @@ async function autoEnrollSubscribersForEvent(eventId) {
         isFromSubscription: true,
         subsUpdatedAt: new Date(),
         subIdSnapshot: s.id,
-        autoNote: `Auto-inscrito por suscripción (plan: ${s.Plan?.code || s.Plan?.name || "—"}) el ${nowIso}. Evento: ${event.eventCode || event.id}`,
+        autoNote: `Auto-inscrito por suscripción (plan: ${
+          s.Plan?.code || s.Plan?.name || "—"
+        }) el ${nowIso}. Evento: ${
+          event.eventCode || event.id
+        }. Precio: ${unit}`,
 
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -70,12 +100,13 @@ async function autoEnrollSubscribersForEvent(eventId) {
     .filter(Boolean);
 
   if (!rows.length) return;
-  await User.bulkCreate(rows, { ignoreDuplicates: true }); // requiere UNIQUE(eventId,dni)
+
+  // Requiere índice único (eventId, dni) para evitar duplicados
+  await User.bulkCreate(rows, { ignoreDuplicates: true });
 }
 
 /**
- * Enrola a UN cliente en todos los eventos elegibles (subs_only / subs_and_public).
- * Útil al activar/validar su suscripción.
+ * Enrola a UN cliente en todos los eventos elegibles.
  */
 async function autoEnrollSubscriberIntoEligibleEvents(clientId) {
   const client = await Client.findByPk(clientId);
@@ -83,7 +114,6 @@ async function autoEnrollSubscriberIntoEligibleEvents(clientId) {
 
   const now = new Date();
 
-  // Tomamos una suscripción vigente (la de fin más lejano)
   const sub = await Subscription.findOne({
     where: {
       clientId,
@@ -100,7 +130,6 @@ async function autoEnrollSubscriberIntoEligibleEvents(clientId) {
   });
   if (!sub) return;
 
-  // Eventos que aceptan suscriptores
   const events = await Event.findAll({
     where: {
       accessType: { [Op.in]: ["subs_only", "subs_and_public"] },
@@ -116,26 +145,27 @@ async function autoEnrollSubscriberIntoEligibleEvents(clientId) {
       (ev.autoEnrollAnchor || "event_start") === "now"
         ? now
         : new Date(ev.startDate);
-
-    // Suscripción válida en el anchor del evento
-    if (!(new Date(sub.startAt) <= anchor && anchor <= new Date(sub.endAt))) {
+    if (!(new Date(sub.startAt) <= anchor && anchor <= new Date(sub.endAt)))
       continue;
-    }
+
+    const ticketsForSub = Math.max(1, Number(ev.ticketsPerSlot || 1));
+    const unit = eventUnitPrice(ev);
+    const totalPerUser = unit * ticketsForSub;
 
     rows.push({
       firstName: client.firstName || "",
       lastName: client.lastName || "",
       dni: String(client.dni),
       phone: client.phone || "",
-      location: client.address || client.location || "",
+      location: pickLocation(client),
 
-      amountPaid: 0,
+      amountPaid: totalPerUser, // 👈 precio del evento × tickets
       partialAmountPaid: 0,
       paymentImage: null,
-      hasPaid: false,
+      hasPaid: unit > 0, // 👈 marcado como pagado
 
       status: true,
-      ticketsBought: Math.max(1, Number(ev.ticketsPerSlot || 1)),
+      ticketsBought: ticketsForSub,
       code: genCode(),
       eventId: ev.id,
 
@@ -143,7 +173,9 @@ async function autoEnrollSubscriberIntoEligibleEvents(clientId) {
       isFromSubscription: true,
       subsUpdatedAt: now,
       subIdSnapshot: sub.id,
-      autoNote: `Auto-inscrito por suscripción (plan: ${sub.Plan?.code || sub.Plan?.name || "—"}) el ${nowIso}. Evento: ${ev.eventCode || ev.id}`,
+      autoNote: `Auto-inscrito por suscripción (plan: ${
+        sub.Plan?.code || sub.Plan?.name || "—"
+      }) el ${nowIso}. Evento: ${ev.eventCode || ev.id}. Precio: ${unit}`,
 
       createdAt: now,
       updatedAt: now,
@@ -151,7 +183,7 @@ async function autoEnrollSubscriberIntoEligibleEvents(clientId) {
   }
 
   if (!rows.length) return;
-  await User.bulkCreate(rows, { ignoreDuplicates: true }); // UNIQUE(eventId,dni)
+  await User.bulkCreate(rows, { ignoreDuplicates: true });
 }
 
 module.exports = {
