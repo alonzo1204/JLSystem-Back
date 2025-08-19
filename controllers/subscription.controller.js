@@ -26,6 +26,13 @@ exports.create = async (req, res) => {
   try {
     const { clientId, planId, planCode, startAt } = req.body;
 
+    // 🔧 define la URL del comprobante desde el body (con alias)
+    const receiptUrl =
+      req.body?.receiptImageUrl ??
+      req.body?.paymentImageUrl ??
+      req.body?.imgUrl ??
+      null;
+
     const client = await Client.findByPk(clientId);
     if (!client)
       return res.status(404).json({ message: "Cliente no encontrado" });
@@ -33,14 +40,12 @@ exports.create = async (req, res) => {
     const plan = planId
       ? await Plan.findByPk(planId)
       : await Plan.findOne({ where: { code: planCode, isActive: true } });
-
     if (!plan)
       return res.status(404).json({ message: "Plan no encontrado o inactivo" });
 
     const start = startAt ? new Date(startAt) : new Date();
     const end = addInterval(start, plan.interval, plan.intervalCount);
 
-    // Importante: NO cancelar las activas aquí; se hace al validar el pago.
     const sub = await Subscription.create({
       clientId,
       planId: plan.id,
@@ -49,7 +54,7 @@ exports.create = async (req, res) => {
       status: "pending_validation",
       paymentValidated: false,
       autoRenew: true,
-      receiptImageUrl: receiptImageUrl || paymentImageUrl || imgUrl || null,
+      receiptImageUrl: receiptUrl, // 👈 ya definida
     });
 
     return res.json({
@@ -147,10 +152,17 @@ exports.cancel = async (req, res) => {
 exports.renew = async (req, res) => {
   try {
     const { id } = req.params;
+
+    // puede venir una nueva URL de comprobante
+    const newReceiptUrl =
+      req.body?.receiptImageUrl ??
+      req.body?.paymentImageUrl ??
+      req.body?.imgUrl ??
+      undefined; // undefined = no tocar
+
     const sub = await Subscription.findByPk(id, { include: [Plan] });
     if (!sub) return res.status(404).json({ message: "No encontrada" });
 
-    // Nueva ventana comienza al terminar la actual
     const baseStart = new Date(sub.endAt);
     const newEnd = addInterval(
       baseStart,
@@ -158,15 +170,18 @@ exports.renew = async (req, res) => {
       sub.Plan.intervalCount
     );
 
-    await sub.update({
-      startAt: baseStart,
-      endAt: newEnd,
-      status: "pending_validation",
-      paymentValidated: false,
-      autoRenew: true,
-      canceledAt: null,
-      receiptImageUrl: receiptImageUrl || paymentImageUrl || imgUrl || null,
-    });
+    sub.startAt = baseStart;
+    sub.endAt = newEnd;
+    sub.status = "pending_validation";
+    sub.paymentValidated = false;
+    sub.autoRenew = true;
+    sub.canceledAt = null;
+
+    if (typeof newReceiptUrl !== "undefined") {
+      sub.receiptImageUrl = newReceiptUrl || null;
+    }
+
+    await sub.save();
 
     return res.json({
       message: "Renovación creada (pendiente de validación)",
@@ -346,6 +361,7 @@ exports.listClientsWithPendingSubscriptions = async (req, res) => {
  * Update genérico (cambio de plan/fechas/estado/autoRenew)
  * Si te llega status = 'canceled', convertimos a canceled_grace / canceled_expired.
  */
+// controllers/subscription.controller.js (reemplaza update)
 exports.update = async (req, res) => {
   try {
     const { id } = req.params;
@@ -353,53 +369,101 @@ exports.update = async (req, res) => {
       planId,
       planCode,
       startAt,
-      status, // 'active' | 'canceled'
+      status, // cualquiera de tus estados
       autoRenew, // boolean
       recalcEnd = false,
+      receiptImageUrl, // opcional
+      paymentImageUrl,
+      imgUrl,
     } = req.body;
 
-    const sub = await Subscription.findByPk(id, { include: [Plan] });
+    const allowed = [
+      "pending_validation",
+      "active",
+      "past_due",
+      "canceled_grace",
+      "canceled_expired",
+    ];
+
+    const sub = await Subscription.findByPk(id, { include: [Plan, Client] });
     if (!sub)
       return res.status(404).json({ message: "Suscripción no encontrada" });
 
-    // Cambiar plan
+    // Cambiar plan (por id o code)
     if (planId || planCode) {
       const plan = planId
         ? await Plan.findByPk(planId)
         : await Plan.findOne({ where: { code: planCode, isActive: true } });
       if (!plan)
         return res
-          .status(404)
+          .status(400)
           .json({ message: "Plan no encontrado o inactivo" });
       sub.planId = plan.id;
       sub.Plan = plan;
     }
 
+    // Fechas
     if (startAt) sub.startAt = new Date(startAt);
+
+    // Auto-renovación
     if (typeof autoRenew === "boolean") sub.autoRenew = autoRenew;
 
-    if (status === "active") {
-      sub.status = "active";
-      sub.canceledAt = null;
-    } else if (status === "canceled") {
-      cancelNow(sub); // decide grace/expired
+    // Estado (acepta todos los tuyos)
+    if (status && allowed.includes(status)) {
+      sub.status = status;
+      if (status === "active") {
+        sub.paymentValidated = true;
+        sub.canceledAt = null;
+      } else if (status === "pending_validation") {
+        sub.paymentValidated = false;
+        sub.canceledAt = null;
+      } else if (status === "past_due") {
+        sub.paymentValidated = false;
+      } else if (status === "canceled_grace" || status === "canceled_expired") {
+        sub.paymentValidated = false;
+        sub.canceledAt = new Date();
+      }
+    }
+
+    // Comprobante
+    const incomingReceipt =
+      typeof receiptImageUrl !== "undefined"
+        ? receiptImageUrl
+        : typeof paymentImageUrl !== "undefined"
+        ? paymentImageUrl
+        : typeof imgUrl !== "undefined"
+        ? imgUrl
+        : undefined;
+
+    if (typeof incomingReceipt !== "undefined") {
+      sub.receiptImageUrl = incomingReceipt || null;
     }
 
     // Recalcular endAt si corresponde
     if (recalcEnd || planId || planCode || startAt) {
-      const base = sub.startAt || new Date();
       const plan = sub.Plan || (await Plan.findByPk(sub.planId));
+      if (!plan) {
+        return res
+          .status(400)
+          .json({
+            message: "No se pudo resolver el plan para recalcular endAt",
+          });
+      }
+      const base = sub.startAt || new Date();
       sub.endAt = addInterval(base, plan.interval, plan.intervalCount);
     }
-    if (typeof (receiptImageUrl ?? paymentImageUrl ?? imgUrl) !== "undefined") {
-      sub.receiptImageUrl =
-        receiptImageUrl || paymentImageUrl || imgUrl || null;
-    }
+
     await sub.save();
     await sub.reload({ include: [Plan, Client] });
-    // Auto-enroll (con clientId correcto)
-    if (typeof autoEnrollSubscriberIntoEligibleEvents === "function") {
-      setImmediate(() => autoEnrollSubscriberIntoEligibleEvents(sub.clientId));
+
+    // Si quedó 'active', opcionalmente cancelar solapadas y auto-enrolar
+    if (sub.status === "active") {
+      await cancelOverlappingActives(sub.clientId, sub.id);
+      if (typeof autoEnrollSubscriberIntoEligibleEvents === "function") {
+        setImmediate(() =>
+          autoEnrollSubscriberIntoEligibleEvents(sub.clientId)
+        );
+      }
     }
 
     return res.json({ message: "Suscripción actualizada", subscription: sub });
