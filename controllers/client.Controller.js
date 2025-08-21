@@ -105,6 +105,9 @@ exports.loginClient = async (req, res) => {
     if (!client.isVerified)
       return res.status(401).json({ message: "Cuenta no verificada" });
 
+    if (!client.isActive)
+      return res.status(403).json({ message: "Cuenta desactivada, contacta con soporte" });
+
     const match = await bcrypt.compare(password, client.password);
     if (!match)
       return res.status(401).json({ message: "Contraseña incorrecta" });
