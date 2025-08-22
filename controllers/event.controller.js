@@ -94,7 +94,7 @@ exports.findPublicList = async (_, res) => {
     const events = await Event.findAll({
       where: { status: true },
       order: [["id", "DESC"]],
-      attributes: ["id", "name", "eventCode", "imageUrl"],
+      attributes: ["id", "name", "eventCode", "imageUrl", "accessType"],
     });
     res.json(events);
   } catch (err) {
