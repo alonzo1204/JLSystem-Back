@@ -18,6 +18,7 @@ const {
   autoEnrollSubscribersForEvent, // disponible si lo usas en otros flujos
   autoEnrollSubscriberIntoEligibleEvents, // 👉 se usa aquí (clientId)
 } = require("../services/autoEnroll.service");
+const {sendSubscriptionEmail, sendCancellationEmail} = require("../utils/emailHelper");
 
 /**
  * Crear suscripción: queda pendiente de validación
@@ -76,6 +77,8 @@ exports.create = async (req, res) => {
       autoRenew: true,
       receiptImageUrl: receiptUrl,
     });
+
+    await sendSubscriptionEmail(client, plan, sub);
 
     return res.json({
       message: "Suscripción creada (pendiente de validación)",
@@ -145,27 +148,39 @@ exports.getActiveByClient = async (req, res) => {
 exports.cancel = async (req, res) => {
   try {
     const { id } = req.params;
-    const sub = await Subscription.findByPk(id);
+    const sub = await Subscription.findByPk(id, {
+      include: [Client, Plan], // 🔹 para traer client y plan en una sola consulta
+    });
+
     if (!sub) return res.status(404).json({ message: "No encontrada" });
 
     const raw = (req.body?.reason ?? "").toString().trim();
     const reason = raw.slice(0, 500);
     const stamped = reason
-      ? `[Cancelacion] ${reason}${sub.notes ? `\n${sub.notes}` : ""}`
-      : sub.notes;
+        ? `[Cancelacion] ${reason}${sub.notes ? `\n${sub.notes}` : ""}`
+        : sub.notes;
 
     cancelNow(sub); // establece canceled_grace o canceled_expired
     sub.paymentValidated = false; // ya no validada
     sub.notes = stamped;
 
     await sub.save();
+
+    // 🔹 Enviar email de cancelación si existe email del cliente
+    if (sub.Client?.email) {
+      try {
+        await sendCancellationEmail(sub.Client, sub.Plan, sub);
+      } catch (mailErr) {
+        console.error("Error enviando email de cancelación:", mailErr);
+      }
+    }
+
     return res.json({ message: "Suscripción cancelada", subscription: sub });
   } catch (err) {
     console.error("cancel error:", err);
     return res.status(500).json({ message: "Error al cancelar" });
   }
 };
-
 /**
  * Renovar: genera siguiente ventana y vuelve a pending_validation
  */
