@@ -61,6 +61,7 @@ const Client = sequelize.define(
     notes: {
       type: DataTypes.TEXT,
       allowNull: true,
+        defaultValue: "Notas del administrador para el cliente:",
     },
     isActive: {
       type: DataTypes.BOOLEAN,
