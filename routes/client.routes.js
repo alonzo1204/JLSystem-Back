@@ -6,7 +6,7 @@ const { verifyAdmin,verifyToken, verifyClient, verifyClientOrAdmin } = require("
 
 // Rutas públicas
 router.post("/register", controller.registerClient);
-router.get("/verify-email", verifyClientOrAdmin, controller.verifyEmail);
+router.get("/verify-email", controller.verifyEmail);
 router.post('/:id/verify', verifyAdmin, controller.adminVerifyClient);
 // (opcional) Des-verificar
 router.post('/:id/unverify', verifyAdmin, controller.adminUnverifyClient);
