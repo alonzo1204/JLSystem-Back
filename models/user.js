@@ -57,6 +57,16 @@ const User = sequelize.define(
       type: DataTypes.TEXT,
       allowNull: true,
     },
+    imgQr: {
+      type: DataTypes.STRING,
+      allowNull: true,
+      defaultValue: "",
+    },
+    statusQr: {
+      type: DataTypes.BOOLEAN,
+      allowNull: true,
+      defaultValue: false,
+      },
   },
   {
     tableName: "Users",
