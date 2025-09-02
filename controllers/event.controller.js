@@ -116,6 +116,7 @@ exports.getAvailableTickets = async (req, res) => {
         "endDate",
         "price",
         "name",
+        "description",
         "ticketsPerSlot",
       ],
     });
@@ -139,6 +140,7 @@ exports.getAvailableTickets = async (req, res) => {
       price: event.price,
       totalTickets: event.ticketCount,
       ticketsPerSlot: event.ticketsPerSlot,
+      description: event.description,
       vendidos: totalVendidos,
       disponibles,
     });
