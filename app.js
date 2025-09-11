@@ -48,6 +48,7 @@ app.use("/api/auth", require("./routes/auth.routes"));
 app.use("/api/clients", require("./routes/client.routes"));
 app.use("/api/plans", require("./routes/plan.routes"));
 app.use("/api/brands", require("./routes/brand.routes"));
+app.use("/api/entry-passes", require("./routes/entrypass.routes"));
 app.use("/api/subscriptions", require("./routes/subscription.routes"));
 
 

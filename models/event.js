@@ -31,6 +31,7 @@ const Event = sequelize.define("Event", {
     defaultValue: "event_start",
     validate: { isIn: [["event_start", "now"]] },
   },
+  qrEnabled: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
 });
 
 module.exports = Event;
