@@ -6,13 +6,14 @@ const path = require("path");
 const sequelize = require("../db/connection");
 const Event = require("../models/event");
 const EntryPass = require("../models/entryPass");
-const { customAlphabet } = require("nanoid");
+// ❌ QUITADO: const { customAlphabet } = require("nanoid");
 const QRCode = require("qrcode");
 const PDFDocument = require("pdfkit");
 
 if (!EntryPass.associations.event) {
   EntryPass.belongsTo(Event, { as: "event", foreignKey: "eventId" });
 }
+
 // ===== Resolver modelo Users (users.js o user.js) =====
 let UserModel = null;
 try {
@@ -27,10 +28,21 @@ try {
 
 // ===== Utilidades =====
 const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // sin 0/O/1/I
-const nanoid = customAlphabet(alphabet, 12);
 
-function makeCode(eventCode) {
-  return `${eventCode}-${nanoid(12)}`;
+// --- Opción 2: import dinámico ESM para nanoid ---
+let _customAlphabetFn = null; // cache de la función customAlphabet
+async function nanoidOnce(length = 12) {
+  if (!_customAlphabetFn) {
+    const mod = await import("nanoid"); // carga ESM en CommonJS
+    _customAlphabetFn = mod.customAlphabet;
+  }
+  const gen = _customAlphabetFn(alphabet, length);
+  return gen();
+}
+
+async function makeCode(eventCode) {
+  const id = await nanoidOnce(12);
+  return `${eventCode}-${id}`;
 }
 
 // Path determinista para que el front suba a Firebase
@@ -142,10 +154,10 @@ exports.generate = async (req, res, next) => {
       const userIdFromDni = dniIsNumeric ? Number(effectiveDni) : null;
 
       for (let i = 0; i < need; i++) {
-        let code = `${eventCode}-${Math.random()
-          .toString(36)
-          .slice(2, 8)
-          .toUpperCase()}`;
+        // ✅ usar nanoid con import dinámico (opción 2)
+        let code = await makeCode(eventCode);
+
+        // asegurar unicidad con reintentos
         for (let tries = 0; tries < 5; tries++) {
           const clash = await EntryPass.findOne({
             where: { code },
@@ -153,16 +165,13 @@ exports.generate = async (req, res, next) => {
             lock: t.LOCK.UPDATE,
           });
           if (!clash) break;
-          code = `${eventCode}-${Math.random()
-            .toString(36)
-            .slice(2, 8)
-            .toUpperCase()}`;
+          code = await makeCode(eventCode);
         }
 
         const payload = {
           eventId: event.id,
-          userDni: effectiveDni, // ✅
-          userId: userIdFromDni, // ✅ si es numérico, si no null
+          userDni: effectiveDni,
+          userId: userIdFromDni,
           purchaseId: purchaseId ?? null,
           code,
           status: "UNUSED",
@@ -283,7 +292,6 @@ exports.redeem = async (req, res, next) => {
 
 // ====== QR SVG ROTULADO ======
 /** GET /api/entry-passes/:code/qr.svg  (título + QR + código) */
-// Sustituye COMPLETA la función qrSvgLabeled por esta versión
 exports.qrSvgLabeled = async (req, res, next) => {
   try {
     const { code } = req.params;
@@ -299,25 +307,21 @@ exports.qrSvgLabeled = async (req, res, next) => {
       pass.status
     );
 
-    // Generar el SVG "crudo" del paquete qrcode (con su <svg ...> completo)
     const rawSvg = await QRCode.toString(pass.code, {
       type: "svg",
       errorCorrectionLevel: "M",
       margin: 0,
-      width: 512, // tamaño “real” del QR que queremos
+      width: 512, // tamaño “real” del QR
     });
 
-    // ---------- DEBUG LOGS ----------
     console.log("[QR] rawSvg.head:", rawSvg.slice(0, 120).replace(/\s+/g, " "));
     console.log("[QR] rawSvg.tail:", rawSvg.slice(-120).replace(/\s+/g, " "));
 
-    // quitamos BOM/XML header si existiera
     const cleaned = rawSvg
       .replace(/^\uFEFF/, "")
       .replace(/<\?xml[^>]*>/i, "")
       .replace(/<!DOCTYPE[^>]*>/i, "");
 
-    // parámetros de layout
     const PAD = 24,
       TITLE_H = 32,
       GAP = 10,
@@ -328,8 +332,7 @@ exports.qrSvgLabeled = async (req, res, next) => {
     const H = PAD + TITLE_H + GAP + QR_SIZE + GAP + CODE_H + BOT_PAD;
     const title = "QR ÚNICO — NO COMPARTAS";
 
-    // OJO: aquí no extraemos el “inner”; anidamos EL SVG COMPLETO y lo posicionamos con x/y
-    // Cambiamos la etiqueta <svg ...> de 'cleaned' para que incluya x/y/width/height (y dejamos su viewBox).
+    // anidar el SVG completo posicionándolo con x/y
     const nestedSvg = cleaned.replace(
       /<svg\b([^>]*)>/i,
       (m, attrs) =>
@@ -357,7 +360,6 @@ exports.qrSvgLabeled = async (req, res, next) => {
 
     res.set("Content-Type", "image/svg+xml; charset=utf-8");
     res.set("Cache-Control", "no-store");
-    // ---------- DEBUG LOG ----------
     console.log("[QR] wrapper.length:", wrapper.length, "bytes");
     res.status(200).send(wrapper);
   } catch (e) {
@@ -520,8 +522,6 @@ exports.purchaseTicketsPdf = async (req, res, next) => {
 };
 
 // =================== "MIS TICKETS" (DNI-first) ===================
-// Nota: un middleware (p.ej. authMe) debería poblar req.me.dni desde Bearer o ?dni=
-
 // GET /api/entry-passes/me
 exports.meList = async (req, res) => {
   const dni = req.me?.dni || req.query?.dni;
