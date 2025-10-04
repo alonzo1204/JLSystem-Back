@@ -20,6 +20,8 @@ const corsOptions = {
       "http://localhost:4200",
       "https://jlvozpasala2025.web.app",
       "https://jlvozpasala.com",
+      'http://192.168.3.149:4200',
+      "https://85b8f7ccbd6a.ngrok-free.app"
     ];
     if (!origin || allowedOrigins.includes(origin)) {
       callback(null, true);

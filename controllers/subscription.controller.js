@@ -18,7 +18,10 @@ const {
   autoEnrollSubscribersForEvent, // disponible si lo usas en otros flujos
   autoEnrollSubscriberIntoEligibleEvents, // 👉 se usa aquí (clientId)
 } = require("../services/autoEnroll.service");
-const {sendSubscriptionEmail, sendCancellationEmail} = require("../utils/emailHelper");
+const {
+  sendSubscriptionEmail,
+  sendCancellationEmail,
+} = require("../utils/emailHelper");
 
 /**
  * Crear suscripción: queda pendiente de validación
@@ -157,8 +160,8 @@ exports.cancel = async (req, res) => {
     const raw = (req.body?.reason ?? "").toString().trim();
     const reason = raw.slice(0, 500);
     const stamped = reason
-        ? `[Cancelacion] ${reason}${sub.notes ? `\n${sub.notes}` : ""}`
-        : sub.notes;
+      ? `[Cancelacion] ${reason}${sub.notes ? `\n${sub.notes}` : ""}`
+      : sub.notes;
 
     cancelNow(sub); // establece canceled_grace o canceled_expired
     sub.paymentValidated = false; // ya no validada
@@ -269,6 +272,7 @@ exports.listAll = async (req, res) => {
             { lastName: { [Op.iLike]: `%${q}%` } },
             { email: { [Op.iLike]: `%${q}%` } },
             { dni: { [Op.iLike]: `%${q}%` } },
+            { phone: { [Op.iLike]: `%${q}%` } },
           ],
         }
       : undefined;
@@ -278,7 +282,7 @@ exports.listAll = async (req, res) => {
       include: [
         {
           model: Client,
-          attributes: ["id", "firstName", "lastName", "email", "dni"],
+          attributes: ["id", "firstName", "lastName", "email", "dni", "phone"],
           where: clientWhere,
           required: true,
         },
@@ -331,7 +335,7 @@ exports.listClientsWithSubscriptions = async (req, res) => {
         },
         {
           model: Client,
-          attributes: ["id", "firstName", "lastName", "email", "dni"],
+          attributes: ["id", "firstName", "lastName", "email", "dni", "phone"],
         },
       ],
       order: [["startAt", "DESC"]],
@@ -377,7 +381,7 @@ exports.listClientsWithPendingSubscriptions = async (req, res) => {
         },
         {
           model: Client,
-          attributes: ["id", "firstName", "lastName", "email", "dni"],
+          attributes: ["id", "firstName", "lastName", "email", "dni", "phone"],
         },
       ],
       order: [["startAt", "DESC"]],
@@ -549,7 +553,7 @@ exports.listCanceled = async (req, res) => {
         },
         {
           model: Client,
-          attributes: ["id", "firstName", "lastName", "email", "dni"],
+          attributes: ["id", "firstName", "lastName", "email", "dni", "phone"],
         },
       ],
       order: [["createdAt", "DESC"]],

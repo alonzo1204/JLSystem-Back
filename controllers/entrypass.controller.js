@@ -10,6 +10,22 @@ const { customAlphabet } = require("nanoid");
 const QRCode = require("qrcode");
 const PDFDocument = require("pdfkit");
 
+if (!EntryPass.associations.event) {
+  EntryPass.belongsTo(Event, { as: "event", foreignKey: "eventId" });
+}
+// ===== Resolver modelo Users (users.js o user.js) =====
+let UserModel = null;
+try {
+  UserModel = require("../models/users");
+} catch {
+  try {
+    UserModel = require("../models/user");
+  } catch {
+    UserModel = null; // seguiremos pudiendo generar si mandan dni
+  }
+}
+
+// ===== Utilidades =====
 const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // sin 0/O/1/I
 const nanoid = customAlphabet(alphabet, 12);
 
@@ -18,55 +34,118 @@ function makeCode(eventCode) {
 }
 
 // Path determinista para que el front suba a Firebase
-function buildStoragePath(eventCode, purchaseId, code, format = "svg") {
+function buildStoragePath(eventCode, ownerKey, code, format = "svg") {
   const ec = (eventCode || "").replace(/[^A-Z0-9\-]/gi, "");
-  return `public/entry-passes/${ec}/${purchaseId}/${code}.${format}`;
+  return `public/entry-passes/${ec}/${ownerKey}/${code}.${format}`;
 }
 
-// --------- GENERACIÓN (para el front) ---------
+function extractInnerSvg(svgString) {
+  const start = svgString.indexOf(">") + 1;
+  const end = svgString.lastIndexOf("</svg>");
+  return svgString.slice(start, end);
+}
+
+// ====== GENERACIÓN (para el front) ======
 /**
  * POST /api/entry-passes/generate
  * Body:
  *  - eventId: number (req)
  *  - quantity: number >=1 (req)
- *  - userId: number (req)  -> en tu flujo, es el ID de la transacción
- *  - purchaseId: number (opt) -> si no viene, usamos userId como agrupador/idempotencia
+ *  - dni: string (opt si envías purchaseId o token con dni)
+ *  - purchaseId: number (opt) -> en tu flujo anterior = Users.id (agrupador / idempotencia)
  *
  * Respuesta: { passes: [{... , storagePath}] }
  */
 exports.generate = async (req, res, next) => {
   try {
-    const { eventId, quantity, userId } = req.body || {};
-    const purchaseId = req.body?.purchaseId ?? userId;
+    const { eventId, quantity, purchaseId, dni } = req.body || {};
     const qty = Math.max(1, Number(quantity || 0));
 
-    if (!eventId || !qty || !userId) {
+    if (!eventId || !qty) {
       return res
         .status(400)
-        .json({ message: "eventId, quantity y userId son requeridos" });
+        .json({ message: "eventId y quantity son requeridos" });
     }
 
+    // Resolver DNI
+    let effectiveDni = (dni || "").toString().trim();
+    console.log("[EntryPass.generate] body:", {
+      eventId,
+      quantity,
+      purchaseId,
+      dniBody: dni,
+    });
+
+    if (!effectiveDni && purchaseId) {
+      // mapea purchaseId (Users.id) -> dni
+      let UserModel = null;
+      try {
+        UserModel = require("../models/users");
+      } catch {
+        try {
+          UserModel = require("../models/user");
+        } catch {}
+      }
+      if (!UserModel)
+        return res
+          .status(500)
+          .json({ message: "Modelo Users/User no disponible" });
+
+      const u = await UserModel.findByPk(purchaseId, {
+        attributes: ["id", "dni"],
+      });
+      if (!u)
+        return res
+          .status(404)
+          .json({ message: "Usuario (purchaseId) no encontrado" });
+      effectiveDni = (u.dni || "").toString().trim();
+    }
+
+    if (!effectiveDni) {
+      effectiveDni =
+        (req.me && req.me.dni) ||
+        (req.user && (req.user.dni || req.user.document || req.user.doc)) ||
+        "";
+    }
+
+    console.log("[EntryPass.generate] resolved:", { effectiveDni });
+
+    if (!effectiveDni) {
+      return res
+        .status(400)
+        .json({ message: "dni requerido (o purchaseId que mapee a Users.id)" });
+    }
+
+    // Evento
     const event = await Event.findByPk(eventId);
     if (!event) return res.status(404).json({ message: "Event not found" });
     if (!event.qrEnabled)
       return res.status(409).json({ message: "QR not enabled for this event" });
-
     const eventCode = event.eventCode || `EVT-${event.id}`;
 
+    // Insert
     const rows = await sequelize.transaction(async (t) => {
-      // Idempotencia por purchaseId (== userId transacción si no se envía)
+      const whereIdem = purchaseId
+        ? { purchaseId }
+        : { eventId: event.id, userDni: effectiveDni };
+
       const existing = await EntryPass.findAll({
-        where: { purchaseId },
+        where: whereIdem,
         transaction: t,
         lock: t.LOCK.UPDATE,
       });
-
       const need = Math.max(0, qty - existing.length);
       const created = [];
 
+      // Guardar también en userId si el DNI es numérico (evitar violar FK)
+      const dniIsNumeric = /^[0-9]+$/.test(effectiveDni);
+      const userIdFromDni = dniIsNumeric ? Number(effectiveDni) : null;
+
       for (let i = 0; i < need; i++) {
-        // Evitar colisión improbable
-        let code = makeCode(eventCode);
+        let code = `${eventCode}-${Math.random()
+          .toString(36)
+          .slice(2, 8)
+          .toUpperCase()}`;
         for (let tries = 0; tries < 5; tries++) {
           const clash = await EntryPass.findOne({
             where: { code },
@@ -74,39 +153,47 @@ exports.generate = async (req, res, next) => {
             lock: t.LOCK.UPDATE,
           });
           if (!clash) break;
-          code = makeCode(eventCode);
+          code = `${eventCode}-${Math.random()
+            .toString(36)
+            .slice(2, 8)
+            .toUpperCase()}`;
         }
 
-        const pass = await EntryPass.create(
-          {
-            eventId: event.id,
-            userId,
-            purchaseId,
-            code,
-            status: "UNUSED",
-          },
-          { transaction: t }
-        );
+        const payload = {
+          eventId: event.id,
+          userDni: effectiveDni, // ✅
+          userId: userIdFromDni, // ✅ si es numérico, si no null
+          purchaseId: purchaseId ?? null,
+          code,
+          status: "UNUSED",
+        };
 
+        console.log("[EntryPass.generate] create payload:", payload);
+
+        const pass = await EntryPass.create(payload, { transaction: t });
         created.push(pass);
       }
 
       return [...existing, ...created];
     });
 
+    const ownerKey = purchaseId ?? effectiveDni;
     const response = rows.map((p) => {
       const r = p.toJSON();
-      r.storagePath = buildStoragePath(eventCode, purchaseId, p.code, "svg"); // el front sube aquí
+      r.storagePath = `public/entry-passes/${(
+        event.eventCode || `EVT-${event.id}`
+      ).replace(/[^A-Z0-9\-]/gi, "")}/${ownerKey}/${p.code}.svg`;
       return r;
     });
 
     res.status(201).json({ passes: response });
   } catch (err) {
+    console.error("[EntryPass.generate] error:", err);
     next(err);
   }
 };
 
-// --------- GUARDAR URL DEL QR SUBIDO (Front->Back) ---------
+// ====== GUARDAR URL DEL QR SUBIDO (Front->Back) ======
 /**
  * PATCH /api/entry-passes/:code/qr-url
  * Body: { qrUrl: string }
@@ -136,7 +223,7 @@ exports.setQrUrl = async (req, res, next) => {
   }
 };
 
-// --------- LISTADOS ---------
+// ====== LISTADOS por purchaseId (retro-compatibilidad) ======
 /** GET /api/entry-passes/by-purchase/:purchaseId */
 exports.listByPurchase = async (req, res, next) => {
   try {
@@ -150,7 +237,7 @@ exports.listByPurchase = async (req, res, next) => {
   }
 };
 
-// --------- REDEEM / STATUS (puerta) ---------
+// ====== REDEEM / STATUS (puerta) ======
 /** GET /api/entry-passes/:code/status */
 exports.status = async (req, res, next) => {
   try {
@@ -194,27 +281,43 @@ exports.redeem = async (req, res, next) => {
   }
 };
 
-// --------- QR SVG ROTULADO ---------
-function extractInnerSvg(svgString) {
-  const start = svgString.indexOf(">") + 1;
-  const end = svgString.lastIndexOf("</svg>");
-  return svgString.slice(start, end);
-}
-
+// ====== QR SVG ROTULADO ======
 /** GET /api/entry-passes/:code/qr.svg  (título + QR + código) */
+// Sustituye COMPLETA la función qrSvgLabeled por esta versión
 exports.qrSvgLabeled = async (req, res, next) => {
   try {
     const { code } = req.params;
     const pass = await EntryPass.findOne({ where: { code } });
     if (!pass) return res.status(404).send("QR not found");
 
+    // ---------- DEBUG LOGS ----------
+    console.log("[QR] qrSvgLabeled -> code:", code);
+    console.log(
+      "[QR] pass.id/eventId/status:",
+      pass.id,
+      pass.eventId,
+      pass.status
+    );
+
+    // Generar el SVG "crudo" del paquete qrcode (con su <svg ...> completo)
     const rawSvg = await QRCode.toString(pass.code, {
       type: "svg",
       errorCorrectionLevel: "M",
       margin: 0,
-      width: 512,
+      width: 512, // tamaño “real” del QR que queremos
     });
 
+    // ---------- DEBUG LOGS ----------
+    console.log("[QR] rawSvg.head:", rawSvg.slice(0, 120).replace(/\s+/g, " "));
+    console.log("[QR] rawSvg.tail:", rawSvg.slice(-120).replace(/\s+/g, " "));
+
+    // quitamos BOM/XML header si existiera
+    const cleaned = rawSvg
+      .replace(/^\uFEFF/, "")
+      .replace(/<\?xml[^>]*>/i, "")
+      .replace(/<!DOCTYPE[^>]*>/i, "");
+
+    // parámetros de layout
     const PAD = 24,
       TITLE_H = 32,
       GAP = 10,
@@ -224,34 +327,46 @@ exports.qrSvgLabeled = async (req, res, next) => {
     const W = QR_SIZE + PAD * 2;
     const H = PAD + TITLE_H + GAP + QR_SIZE + GAP + CODE_H + BOT_PAD;
     const title = "QR ÚNICO — NO COMPARTAS";
-    const inner = extractInnerSvg(rawSvg);
 
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+    // OJO: aquí no extraemos el “inner”; anidamos EL SVG COMPLETO y lo posicionamos con x/y
+    // Cambiamos la etiqueta <svg ...> de 'cleaned' para que incluya x/y/width/height (y dejamos su viewBox).
+    const nestedSvg = cleaned.replace(
+      /<svg\b([^>]*)>/i,
+      (m, attrs) =>
+        `<svg ${attrs} x="${PAD}" y="${
+          PAD + TITLE_H + GAP
+        }" width="${QR_SIZE}" height="${QR_SIZE}">`
+    );
+
+    const wrapper = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
   <defs>
     <style>
-      .title { font: 600 18px system-ui, -apple-system, Segoe UI, Roboto, Arial; fill: #111; letter-spacing: 0.5px; }
-      .code  { font: 500 14px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; fill: #222; }
+      .title { font: 600 18px system-ui, -apple-system, Segoe UI, Roboto, Arial; fill: #111; letter-spacing: .5px; }
+      .code  { font: 500 14px ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; fill: #222; }
     </style>
   </defs>
-  <rect x="0" y="0" width="${W}" height="${H}" fill="#fff" />
+  <rect x="0" y="0" width="${W}" height="${H}" fill="#fff"/>
   <text class="title" x="${W / 2}" y="${
       PAD + 22
     }" text-anchor="middle">${title}</text>
-  <g transform="translate(${PAD}, ${PAD + TITLE_H + GAP})">${inner}</g>
+  ${nestedSvg}
   <text class="code" x="${W / 2}" y="${
       PAD + TITLE_H + GAP + QR_SIZE + GAP + 16
     }" text-anchor="middle">${pass.code}</text>
 </svg>`;
 
-    res.set("Content-Type", "image/svg+xml");
+    res.set("Content-Type", "image/svg+xml; charset=utf-8");
     res.set("Cache-Control", "no-store");
-    return res.status(200).send(svg);
+    // ---------- DEBUG LOG ----------
+    console.log("[QR] wrapper.length:", wrapper.length, "bytes");
+    res.status(200).send(wrapper);
   } catch (e) {
+    console.error("[QR] qrSvgLabeled ERROR:", e);
     next(e);
   }
 };
 
-// --------- PDF (1 página y multi-página) ---------
+// ====== PDF (1 página y multi-página) ======
 async function drawTicketPage(doc, pass, event, logoBuf) {
   const w = doc.page.width,
     h = doc.page.height;
@@ -260,7 +375,7 @@ async function drawTicketPage(doc, pass, event, logoBuf) {
 
   // 1) Logo centrado
   if (logoBuf) {
-    const LOGO_W = 72; // 64–96 si quieres más/menos
+    const LOGO_W = 72;
     doc.image(logoBuf, (w - LOGO_W) / 2, y, { width: LOGO_W });
     y += LOGO_W + 10;
   }
@@ -272,7 +387,7 @@ async function drawTicketPage(doc, pass, event, logoBuf) {
   doc.text(title, M, y, { width: w - 2 * M, align: "center" });
   y += tH + 8;
 
-  // 3) Nombre del evento (auto-wrap y más aire)
+  // 3) Nombre del evento
   let eH = 0;
   if (event?.name) {
     doc.font("Helvetica").fontSize(11).fillColor("#444");
@@ -283,7 +398,7 @@ async function drawTicketPage(doc, pass, event, logoBuf) {
     y += 8;
   }
 
-  // 4) Calculamos el tamaño MÁXIMO del QR según el alto que queda
+  // 4) QR y cálculo de alturas
   doc.font("Courier-Bold").fontSize(12);
   const codeH = doc.heightOfString(pass.code, {
     width: w - 2 * M,
@@ -300,12 +415,10 @@ async function drawTicketPage(doc, pass, event, logoBuf) {
       }) + 6;
   }
 
-  const gapAfterQr = 10; // espacio QR -> código
-  const bottomReserve = M + footerH; // margen inferior + footer (si hay)
+  const gapAfterQr = 10;
+  const bottomReserve = M + footerH;
   const maxQrByWidth = w - 2 * M;
   const maxQrByHeight = h - y - bottomReserve - codeH - gapAfterQr;
-
-  // El QR ocupa lo que quepa verticalmente (y nunca más que el ancho disponible)
   const qrSize = Math.max(120, Math.min(maxQrByWidth, maxQrByHeight));
   const qrX = (w - qrSize) / 2;
 
@@ -318,14 +431,14 @@ async function drawTicketPage(doc, pass, event, logoBuf) {
   doc.image(buf, qrX, y, { width: qrSize });
   y += qrSize + gapAfterQr;
 
-  // 5) Código centrado
+  // 5) Código
   doc
     .font("Courier-Bold")
     .fontSize(12)
     .fillColor("#111")
     .text(pass.code, M, y, { width: w - 2 * M, align: "center" });
 
-  // 6) Footer (opcional) pegado al borde inferior
+  // 6) Footer
   if (event?.endDate) {
     doc
       .font("Helvetica")
@@ -406,37 +519,76 @@ exports.purchaseTicketsPdf = async (req, res, next) => {
   }
 };
 
-// =================== "MIS TICKETS" (sin cambios de schema) ===================
-// Asumimos que verifyClient setea req.user.id = purchaseId (tu userId de transacción).
+// =================== "MIS TICKETS" (DNI-first) ===================
+// Nota: un middleware (p.ej. authMe) debería poblar req.me.dni desde Bearer o ?dni=
 
-/** GET /api/entry-passes/me */
-exports.meList = async (req, res, next) => {
-  try {
-    const purchaseId = req.user?.id;
-    if (!purchaseId) return res.status(401).json({ message: "unauthorized" });
+// GET /api/entry-passes/me
+exports.meList = async (req, res) => {
+  const dni = req.me?.dni || req.query?.dni;
+  if (!dni) return res.status(401).json({ error: "dni requerido" });
 
-    const where = { purchaseId };
-    if (req.query.eventId) where.eventId = Number(req.query.eventId);
-    if (req.query.status) where.status = String(req.query.status).toUpperCase();
+  const eventId = req.query.eventId ? Number(req.query.eventId) : undefined;
+  const status = req.query.status ? String(req.query.status) : undefined;
 
-    const rows = await EntryPass.findAll({
-      where,
-      order: [["createdAt", "DESC"]],
-    });
-    res.json({ data: rows });
-  } catch (e) {
-    next(e);
-  }
+  const passes = await EntryPass.findAll({
+    where: {
+      userDni: dni,
+      ...(eventId ? { eventId } : {}),
+      ...(status ? { status } : {}),
+    },
+    order: [["createdAt", "DESC"]],
+    include: [
+      {
+        model: Event,
+        as: "event",
+        attributes: [
+          "id",
+          "name",
+          "eventCode",
+          "imageUrl",
+          "startDate",
+          "endDate",
+          "price",
+        ],
+      },
+    ],
+  });
+
+  res.json({
+    data: passes.map((p) => ({
+      id: p.id,
+      eventId: p.eventId,
+      userDni: p.userDni,
+      purchaseId: p.purchaseId,
+      code: p.code,
+      status: p.status,
+      storagePath: p.storagePath,
+      qrUrl: p.qrUrl,
+      createdAt: p.createdAt,
+      event: p.event
+        ? {
+            id: p.event.id,
+            name: p.event.name,
+            eventCode: p.event.eventCode,
+            imageUrl: p.event.imageUrl,
+            startDate: p.event.startDate,
+            endDate: p.event.endDate,
+            price: p.event.price,
+          }
+        : null,
+    })),
+    total: passes.length,
+  });
 };
 
-/** GET /api/entry-passes/me/:code/qr.svg */
+// GET /api/entry-passes/me/:code/qr.svg
 exports.meQrSvg = async (req, res, next) => {
   try {
-    const purchaseId = req.user?.id;
+    const dni = req.me?.dni || req.query?.dni;
     const code = req.params.code;
-    if (!purchaseId) return res.status(401).send("unauthorized");
+    if (!dni) return res.status(401).send("dni requerido");
 
-    const pass = await EntryPass.findOne({ where: { code, purchaseId } });
+    const pass = await EntryPass.findOne({ where: { code, userDni: dni } });
     if (!pass) return res.status(404).send("Not found");
 
     const rawSvg = await QRCode.toString(pass.code, {
@@ -445,6 +597,7 @@ exports.meQrSvg = async (req, res, next) => {
       margin: 0,
       width: 512,
     });
+
     const PAD = 24,
       TITLE_H = 32,
       GAP = 10,
@@ -472,14 +625,14 @@ exports.meQrSvg = async (req, res, next) => {
   }
 };
 
-/** GET /api/entry-passes/me/:code/ticket.pdf?download=0 */
+// GET /api/entry-passes/me/:code/ticket.pdf?download=0
 exports.meTicketPdf = async (req, res, next) => {
   try {
-    const purchaseId = req.user?.id;
+    const dni = req.me?.dni || req.query?.dni;
     const code = req.params.code;
-    if (!purchaseId) return res.status(401).send("unauthorized");
+    if (!dni) return res.status(401).send("dni requerido");
 
-    const pass = await EntryPass.findOne({ where: { code, purchaseId } });
+    const pass = await EntryPass.findOne({ where: { code, userDni: dni } });
     if (!pass) return res.status(404).send("Not found");
 
     const event = await Event.findByPk(pass.eventId);
@@ -505,13 +658,13 @@ exports.meTicketPdf = async (req, res, next) => {
   }
 };
 
-/** GET /api/entry-passes/me/tickets.pdf?download=0 */
+// GET /api/entry-passes/me/tickets.pdf?download=0
 exports.meTicketsPdf = async (req, res, next) => {
   try {
-    const purchaseId = req.user?.id;
-    if (!purchaseId) return res.status(401).send("unauthorized");
+    const dni = req.me?.dni || req.query?.dni;
+    if (!dni) return res.status(401).send("dni requerido");
 
-    const where = { purchaseId };
+    const where = { userDni: dni };
     if (req.query.eventId) where.eventId = Number(req.query.eventId);
 
     const passes = await EntryPass.findAll({ where, order: [["id", "ASC"]] });
@@ -544,7 +697,7 @@ exports.meTicketsPdf = async (req, res, next) => {
   }
 };
 
-// --------- Logo loader (URL pública o ruta local) ---------
+// ===== Logo loader (URL pública o ruta local) =====
 let _logoBuf = undefined; // cache simple
 async function loadLogoBuffer() {
   if (_logoBuf !== undefined) return _logoBuf;
@@ -562,7 +715,7 @@ async function loadLogoBuffer() {
       _logoBuf = fs.readFileSync(path.resolve(file));
       return _logoBuf;
     }
-  } catch (_) {
+  } catch {
     // si falla, seguimos sin logo
   }
   _logoBuf = null;
