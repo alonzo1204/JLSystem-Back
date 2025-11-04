@@ -289,7 +289,7 @@ exports.exportUserTicketSummary = async (req, res) => {
       { header: "Código", key: "code", width: 15 },
       { header: "DNI", key: "dni", width: 15 },
       { header: "Nombre", key: "name", width: 30 },
-      { header: "Telefono", key: "phone", width: 30 },
+      { header: "Telefono", key: "phone", width: 15 },
       { header: "Cupos comprados", key: "ticketsBought", width: 20 },
       { header: "Total de Códigos", key: "totalCodes", width: 20 },
     ];
