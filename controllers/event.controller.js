@@ -261,7 +261,7 @@ exports.exportUserTicketSummary = async (req, res) => {
         status: true,
         ticketsBought: { [Op.gt]: 0 },
       },
-      attributes: ["code", "dni", "firstName", "lastName", "ticketsBought"],
+      attributes: ["code", "dni", "firstName", "lastName", "phone", "ticketsBought"],
       order: [["code", "ASC"]],
       raw: true,
     });
@@ -274,6 +274,7 @@ exports.exportUserTicketSummary = async (req, res) => {
           code: u.code,
           dni: u.dni,
           name: `${u.firstName} ${u.lastName}`,
+          phone: u.phone,
           ticketsBought: 0,
         };
       }
@@ -288,6 +289,7 @@ exports.exportUserTicketSummary = async (req, res) => {
       { header: "Código", key: "code", width: 15 },
       { header: "DNI", key: "dni", width: 15 },
       { header: "Nombre", key: "name", width: 30 },
+      { header: "Telefono", key: "phone", width: 30 },
       { header: "Cupos comprados", key: "ticketsBought", width: 20 },
       { header: "Total de Códigos", key: "totalCodes", width: 20 },
     ];
