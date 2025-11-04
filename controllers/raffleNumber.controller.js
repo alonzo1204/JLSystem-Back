@@ -242,7 +242,7 @@ exports.getRaffleReport = async (req, res) => {
   try {
     const users = await User.findAll({
       where: { eventId, status: true, ticketsBought: { [Op.gt]: 0 } },
-      attributes: ["id", "dni", "firstName", "lastName", "ticketsBought"],
+      attributes: ["id", "dni", "firstName", "lastName", "phone", "ticketsBought"],
       include: [
         {
           model: RaffleNumber,
@@ -264,6 +264,7 @@ exports.getRaffleReport = async (req, res) => {
       return {
         dni: u.dni,
         name: `${u.firstName} ${u.lastName}`,
+        phone: u.phone,
         ticketsComprados: u.ticketsBought,
         totalNumerosGenerados: numbers.length,
         numbers,
