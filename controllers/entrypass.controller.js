@@ -397,6 +397,8 @@ exports.qrSvgLabeled = async (req, res, next) => {
     res.set("Cache-Control", "no-store");
     console.log("[QR] wrapper.length:", wrapper.length, "bytes");
     res.status(200).send(wrapper);
+    res.set("Content-Type", "image/svg+xml; charset=utf-8");
+    res.removeHeader("X-Powered-By");
   } catch (e) {
     console.error("[QR] qrSvgLabeled ERROR:", e);
     next(e);
