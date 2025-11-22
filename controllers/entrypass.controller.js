@@ -250,9 +250,32 @@ exports.listByPurchase = async (req, res, next) => {
 /** GET /api/entry-passes/:code/status */
 exports.status = async (req, res, next) => {
   try {
-    const pass = await EntryPass.findOne({ where: { code: req.params.code } });
-    if (!pass) return res.status(404).json({ ok: false, reason: "INVALID" });
-    res.json({ ok: true, status: pass.status, usedAt: pass.usedAt });
+    const pass = await EntryPass.findOne({
+      where: { code: req.params.code },
+      include: [
+        {
+          model: Event,
+          as: "event",
+          attributes: ["id", "name", "imageUrl"]
+        }
+      ]
+    });
+
+    if (!pass)
+      return res.status(404).json({ ok: false, reason: "INVALID" });
+
+    res.json({
+      ok: true,
+      status: pass.status,
+      usedAt: pass.usedAt,
+      event: pass.event
+        ? {
+            id: pass.event.id,
+            name: pass.event.name,
+            imageUrl: pass.event.imageUrl,
+          }
+        : null,
+    });
   } catch (e) {
     next(e);
   }
@@ -261,29 +284,66 @@ exports.status = async (req, res, next) => {
 /** POST /api/entry-passes/:code/redeem */
 exports.redeem = async (req, res, next) => {
   const { code } = req.params;
-  const staffId = req.user?.id || null; // tu middleware de auth debería setear req.user
+  const staffId = req.user?.id || null;
   const deviceInfo = { ua: req.headers["user-agent"] || "" };
 
   try {
     await sequelize.transaction(async (t) => {
       const pass = await EntryPass.findOne({
         where: { code },
+        include: [
+          {
+            model: Event,
+            as: "event",
+            attributes: ["id", "name", "imageUrl"]
+          }
+        ],
         transaction: t,
         lock: t.LOCK.UPDATE,
       });
-      if (!pass) return res.status(404).json({ ok: false, reason: "INVALID" });
+
+      if (!pass)
+        return res.status(404).json({ ok: false, reason: "INVALID" });
+
       if (pass.status === "VOID")
         return res.status(410).json({ ok: false, reason: "VOIDED" });
+
       if (pass.status === "USED")
-        return res
-          .status(409)
-          .json({ ok: false, reason: "ALREADY_USED", usedAt: pass.usedAt });
+        return res.status(409).json({
+          ok: false,
+          reason: "ALREADY_USED",
+          usedAt: pass.usedAt,
+          event: pass.event
+            ? {
+                id: pass.event.id,
+                name: pass.event.name,
+                imageUrl: pass.event.imageUrl,
+              }
+            : null,
+        });
 
       await pass.update(
-        { status: "USED", usedAt: new Date(), usedBy: staffId, deviceInfo },
+        {
+          status: "USED",
+          usedAt: new Date(),
+          usedBy: staffId,
+          deviceInfo,
+        },
         { transaction: t }
       );
-      res.json({ ok: true, code: pass.code, usedAt: pass.usedAt });
+
+      res.json({
+        ok: true,
+        code: pass.code,
+        usedAt: pass.usedAt,
+        event: pass.event
+          ? {
+              id: pass.event.id,
+              name: pass.event.name,
+              imageUrl: pass.event.imageUrl,
+            }
+          : null,
+      });
     });
   } catch (e) {
     next(e);
