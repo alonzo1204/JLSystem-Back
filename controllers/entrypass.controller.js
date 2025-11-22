@@ -374,7 +374,8 @@ exports.qrSvgLabeled = async (req, res, next) => {
     const nestedSvg = cleaned.replace(
       /<svg\b([^>]*)>/i,
       (m, attrs) =>
-        `<svg ${attrs} x="${PAD}" y="${PAD + TITLE_H + GAP
+        `<svg ${attrs} x="${PAD}" y="${
+          PAD + TITLE_H + GAP
         }" width="${QR_SIZE}" height="${QR_SIZE}">`
     );
 
@@ -386,24 +387,25 @@ exports.qrSvgLabeled = async (req, res, next) => {
     </style>
   </defs>
   <rect x="0" y="0" width="${W}" height="${H}" fill="#fff"/>
-  <text class="title" x="${W / 2}" y="${PAD + 22
-      }" text-anchor="middle">${title}</text>
+  <text class="title" x="${W / 2}" y="${
+      PAD + 22
+    }" text-anchor="middle">${title}</text>
   ${nestedSvg}
-  <text class="code" x="${W / 2}" y="${PAD + TITLE_H + GAP + QR_SIZE + GAP + 16
-      }" text-anchor="middle">${pass.code}</text>
+  <text class="code" x="${W / 2}" y="${
+      PAD + TITLE_H + GAP + QR_SIZE + GAP + 16
+    }" text-anchor="middle">${pass.code}</text>
 </svg>`;
 
     res.set("Content-Type", "image/svg+xml; charset=utf-8");
     res.set("Cache-Control", "no-store");
     console.log("[QR] wrapper.length:", wrapper.length, "bytes");
     res.status(200).send(wrapper);
-    res.set("Content-Type", "image/svg+xml; charset=utf-8");
-    res.removeHeader("X-Powered-By");
   } catch (e) {
     console.error("[QR] qrSvgLabeled ERROR:", e);
     next(e);
   }
 };
+
 
 // ====== PDF (1 página y multi-página) ======
 async function drawTicketPage(doc, pass, event, logoBuf) {
