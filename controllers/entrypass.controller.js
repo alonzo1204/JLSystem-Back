@@ -96,7 +96,7 @@ exports.generate = async (req, res, next) => {
       } catch {
         try {
           UserModel = require("../models/user");
-        } catch {}
+        } catch { }
       }
       if (!UserModel)
         return res
@@ -250,27 +250,52 @@ exports.listByPurchase = async (req, res, next) => {
 /** GET /api/entry-passes/:code/status */
 exports.status = async (req, res, next) => {
   try {
-    const pass = await EntryPass.findOne({ where: { code: req.params.code } });
+    const pass = await EntryPass.findOne({
+      where: { code: req.params.code },
+      include: [
+        {
+          model: Event,
+          as: "event",
+          attributes: ["id", "name", "eventCode", "startDate", "endDate", "imageUrl"]
+        }
+      ]
+    });
+
     if (!pass) return res.status(404).json({ ok: false, reason: "INVALID" });
-    res.json({ ok: true, status: pass.status, usedAt: pass.usedAt });
+
+    res.json({
+      ok: true,
+      status: pass.status,
+      usedAt: pass.usedAt,
+      event: pass.event   // 👈🔥 AQUI VA EL EVENTO
+    });
   } catch (e) {
     next(e);
   }
 };
 
+
 /** POST /api/entry-passes/:code/redeem */
 exports.redeem = async (req, res, next) => {
   const { code } = req.params;
-  const staffId = req.user?.id || null; // tu middleware de auth debería setear req.user
+  const staffId = req.user?.id || null;
   const deviceInfo = { ua: req.headers["user-agent"] || "" };
 
   try {
     await sequelize.transaction(async (t) => {
-      const pass = await EntryPass.findOne({
+      let pass = await EntryPass.findOne({
         where: { code },
+        include: [
+          {
+            model: Event,
+            as: "event",
+            attributes: ["id", "name", "eventCode", "startDate", "endDate", "imageUrl"]
+          }
+        ],
         transaction: t,
-        lock: t.LOCK.UPDATE,
+        lock: t.LOCK.UPDATE
       });
+
       if (!pass) return res.status(404).json({ ok: false, reason: "INVALID" });
       if (pass.status === "VOID")
         return res.status(410).json({ ok: false, reason: "VOIDED" });
@@ -279,16 +304,29 @@ exports.redeem = async (req, res, next) => {
           .status(409)
           .json({ ok: false, reason: "ALREADY_USED", usedAt: pass.usedAt });
 
+      // Update
       await pass.update(
-        { status: "USED", usedAt: new Date(), usedBy: staffId, deviceInfo },
+        {
+          status: "USED",
+          usedAt: new Date(),
+          usedBy: staffId,
+          deviceInfo
+        },
         { transaction: t }
       );
-      res.json({ ok: true, code: pass.code, usedAt: pass.usedAt });
+
+      res.json({
+        ok: true,
+        code: pass.code,
+        usedAt: pass.usedAt,
+        event: pass.event   // 👈🔥 AQUI TAMBIÉN VA EL EVENTO
+      });
     });
   } catch (e) {
     next(e);
   }
 };
+
 
 // ====== QR SVG ROTULADO ======
 /** GET /api/entry-passes/:code/qr.svg  (título + QR + código) */
@@ -336,8 +374,7 @@ exports.qrSvgLabeled = async (req, res, next) => {
     const nestedSvg = cleaned.replace(
       /<svg\b([^>]*)>/i,
       (m, attrs) =>
-        `<svg ${attrs} x="${PAD}" y="${
-          PAD + TITLE_H + GAP
+        `<svg ${attrs} x="${PAD}" y="${PAD + TITLE_H + GAP
         }" width="${QR_SIZE}" height="${QR_SIZE}">`
     );
 
@@ -349,13 +386,11 @@ exports.qrSvgLabeled = async (req, res, next) => {
     </style>
   </defs>
   <rect x="0" y="0" width="${W}" height="${H}" fill="#fff"/>
-  <text class="title" x="${W / 2}" y="${
-      PAD + 22
-    }" text-anchor="middle">${title}</text>
+  <text class="title" x="${W / 2}" y="${PAD + 22
+      }" text-anchor="middle">${title}</text>
   ${nestedSvg}
-  <text class="code" x="${W / 2}" y="${
-      PAD + TITLE_H + GAP + QR_SIZE + GAP + 16
-    }" text-anchor="middle">${pass.code}</text>
+  <text class="code" x="${W / 2}" y="${PAD + TITLE_H + GAP + QR_SIZE + GAP + 16
+      }" text-anchor="middle">${pass.code}</text>
 </svg>`;
 
     res.set("Content-Type", "image/svg+xml; charset=utf-8");
@@ -567,14 +602,14 @@ exports.meList = async (req, res) => {
       createdAt: p.createdAt,
       event: p.event
         ? {
-            id: p.event.id,
-            name: p.event.name,
-            eventCode: p.event.eventCode,
-            imageUrl: p.event.imageUrl,
-            startDate: p.event.startDate,
-            endDate: p.event.endDate,
-            price: p.event.price,
-          }
+          id: p.event.id,
+          name: p.event.name,
+          eventCode: p.event.eventCode,
+          imageUrl: p.event.imageUrl,
+          startDate: p.event.startDate,
+          endDate: p.event.endDate,
+          price: p.event.price,
+        }
         : null,
     })),
     total: passes.length,
@@ -610,13 +645,11 @@ exports.meQrSvg = async (req, res, next) => {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
       <defs><style>.title{font:600 18px system-ui;fill:#111}.code{font:500 14px ui-monospace;fill:#222}</style></defs>
       <rect width="${W}" height="${H}" fill="#fff"/>
-      <text class="title" x="${W / 2}" y="${
-      PAD + 22
-    }" text-anchor="middle">QR ÚNICO — NO COMPARTAS</text>
+      <text class="title" x="${W / 2}" y="${PAD + 22
+      }" text-anchor="middle">QR ÚNICO — NO COMPARTAS</text>
       <g transform="translate(${PAD}, ${PAD + TITLE_H + GAP})">${inner}</g>
-      <text class="code" x="${W / 2}" y="${
-      PAD + TITLE_H + GAP + QR_SIZE + GAP + 16
-    }" text-anchor="middle">${pass.code}</text>
+      <text class="code" x="${W / 2}" y="${PAD + TITLE_H + GAP + QR_SIZE + GAP + 16
+      }" text-anchor="middle">${pass.code}</text>
     </svg>`;
     res.set("Content-Type", "image/svg+xml");
     res.send(svg);
