@@ -20,6 +20,8 @@ router.get('/profile/me', verifyClient, controller.getMyProfile); // solo para c
 router.get('/profile/:id', verifyClientOrAdmin, controller.getClientProfile); //solo para admin
 router.put("/profile/:id", verifyClientOrAdmin, controller.updateClientProfile);
 router.put("/change-password/:id", verifyClientOrAdmin, controller.changePassword);
+router.post("/forgot-password", controller.forgotPassword);
+
 router.get(
   "/participation/:dni",
   verifyClientOrAdmin,

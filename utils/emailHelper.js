@@ -41,12 +41,11 @@ const sendSubscriptionEmail = async (client, plan, subscription) => {
       
       <p><b>Fecha de inicio:</b> ${new Date(subscription.startAt).toLocaleDateString()}</p>
       <p><b>Fecha de fin:</b> ${new Date(subscription.endAt).toLocaleDateString()}</p>
-      ${
-        subscription.receiptImageUrl
-            ? `<p>Puedes revisar tu comprobante aquí:</p>
+      ${subscription.receiptImageUrl
+        ? `<p>Puedes revisar tu comprobante aquí:</p>
              <a href="${subscription.receiptImageUrl}" target="_blank">Ver comprobante</a>`
-            : ""
-    }
+        : ""
+      }
       <hr />
       <p style="font-size: 13px; color: #555;">
         Revisa más detalles en tu cuenta en la sección <a href="${process.env.FRONTEND_URL}/profile">Mi Perfil</a>.
@@ -72,11 +71,10 @@ const sendCancellationEmail = async (client, plan, subscription) => {
         Nos entristece verte partir 💔. Te vamos a extrañar en nuestra comunidad.
       </p>
 
-      ${
-        subscription.notes
-            ? `<p><b>Motivo de la cancelación:</b><br/>${subscription.notes.replace(/\n/g, "<br/>")}</p>`
-            : ""
-    }
+      ${subscription.notes
+        ? `<p><b>Motivo de la cancelación:</b><br/>${subscription.notes.replace(/\n/g, "<br/>")}</p>`
+        : ""
+      }
 
       <p>
         Sabemos que a veces las circunstancias cambian, pero recuerda que siempre tendrás las puertas abiertas para regresar cuando quieras.  
@@ -99,9 +97,27 @@ const sendCancellationEmail = async (client, plan, subscription) => {
   await transporter.sendMail(mailOptions);
 };
 
+const sendTemporaryPasswordEmail = async (email, tempPassword) => {
+  const html = `
+    <h2>Recuperación de contraseña</h2>
+    <p>Usa esta contraseña temporal para acceder:</p>
+    <h3>${tempPassword}</h3>
+    <p>Esta contraseña es válida por <strong>24 horas</strong>.</p>
+    <p>Luego podrás cambiarla en tu perfil.</p>
+  `;
+
+  await transporter.sendMail({
+    from: process.env.MAIL_FROM,
+    to: email,
+    subject: "Recuperación de contraseña – JL System",
+    html,
+  });
+};
+
 
 module.exports = {
   sendVerificationEmail,
   sendSubscriptionEmail,
-  sendCancellationEmail
+  sendCancellationEmail,
+  sendTemporaryPasswordEmail
 };

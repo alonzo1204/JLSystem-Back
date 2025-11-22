@@ -61,7 +61,7 @@ const Client = sequelize.define(
     notes: {
       type: DataTypes.TEXT,
       allowNull: true,
-        defaultValue: "Notas del administrador para el cliente:",
+      defaultValue: "Notas del administrador para el cliente:",
     },
     isActive: {
       type: DataTypes.BOOLEAN,
@@ -74,11 +74,17 @@ const Client = sequelize.define(
     deactivationReason: {
       type: DataTypes.STRING(255),
       allowNull: true,
+    }, 
+    tempPasswordExpires: {
+      type: DataTypes.DATE,
+      allowNull: true,
     },
   },
   {
     timestamps: true,
-  }
+  },
+
+
 );
 
 // Asociaciones

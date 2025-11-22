@@ -8,8 +8,8 @@ const Client = require("../models/client");
 const EmailVerification = require("../models/emailVerification");
 const User = require("../models/user");
 const Event = require("../models/event");
-const { sendVerificationEmail } = require("../utils/emailHelper");
-
+const { sendVerificationEmail, sendTemporaryPasswordEmail  } = require("../utils/emailHelper");
+const { generateTempPassword } = require("../utils/passwordHelper");
 /* --------------------- Helpers --------------------- */
 const pick = (obj, allowed) =>
   Object.fromEntries(
@@ -17,7 +17,7 @@ const pick = (obj, allowed) =>
   );
 
 /* --------------------- 1) Registro --------------------- */
-exports.registerClient = async (req, res) => {
+exports.registerClient = async (req, res) => {sendTemporaryPasswordEmail
   try {
     const {
       firstName,
@@ -108,9 +108,22 @@ exports.loginClient = async (req, res) => {
     if (!client.isActive)
       return res.status(403).json({ message: "Cuenta desactivada, contacta con soporte" });
 
+    // Validar contraseña normal o temporal
     const match = await bcrypt.compare(password, client.password);
-    if (!match)
-      return res.status(401).json({ message: "Contraseña incorrecta" });
+
+    const tempValid =
+      client.tempPasswordExpires &&
+      new Date(client.tempPasswordExpires) > new Date() &&
+      match;
+
+    if (!match) {
+      if (!tempValid) {
+        return res
+          .status(401)
+          .json({ message: "Contraseña incorrecta o expirada." });
+      }
+    }
+
 
     const token = jwt.sign(
       { id: client.id, email: client.email, role: "client" },
@@ -490,3 +503,42 @@ exports.adminUnverifyClient = async (req, res) => {
       .json({ ok: false, message: "Error al desverificar cuenta" });
   }
 };
+
+exports.forgotPassword = async (req, res) => {
+  try {
+    const { email, dni } = req.body;
+
+    if (!email || !dni) {
+      return res.status(400).json({ message: "Email y DNI son requeridos." });
+    }
+
+    const client = await Client.findOne({ where: { email, dni } });
+    if (!client) {
+      return res
+        .status(404)
+        .json({ message: "No se encontró un cliente con esos datos." });
+    }
+
+    // 🔥 Generar y hashear contraseña temporal  
+    const tempPassword = generateTempPassword();
+    const hashed = await bcrypt.hash(tempPassword, 10);
+
+    await client.update({
+      password: hashed,
+      tempPasswordExpires: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    });
+
+    // 🔥 Enviar correo
+    await sendTemporaryPasswordEmail(client.email, tempPassword);
+
+    return res.json({
+      message: "Se envió una contraseña temporal a tu correo.",
+    });
+
+  } catch (err) {
+    console.error("Error forgotPassword:", err);
+    return res.status(500).json({ message: "Error interno" });
+  }
+};
+
+
