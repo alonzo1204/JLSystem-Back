@@ -14,6 +14,15 @@ require("./models/emailVerification");
 require("./models/plan")
 require("./models/subscription");
 
+const models = sequelize.models;
+
+Object.values(models).forEach(m => {
+  if (typeof m.associate === "function") {
+    m.associate(models);
+  }
+});
+
+
 const app = express();
 const corsOptions = {
   origin: function (origin, callback) {
