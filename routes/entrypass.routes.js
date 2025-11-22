@@ -41,7 +41,7 @@ router.get("/:code/qr.svg", verifyClientOrAdmin, ctrl.qrSvgLabeled);
 router.get("/:code/ticket.pdf", verifyClientOrAdmin, ctrl.ticketPdf);
 
 // ---- Status y Canje (puerta)
-router.get("/:code/status", verifyAdmin, ctrl.status); // cámbialo a middleware de staff si tienes uno
+router.get("/:code/status", ctrl.status); // cámbialo a middleware de staff si tienes uno
 router.post("/:code/redeem", verifyAdmin, ctrl.redeem); // idem: proteger para personal de puerta
 
 module.exports = router;
