@@ -1,16 +1,7 @@
 const { DataTypes, Model } = require("sequelize");
 const sequelize = require("../db/connection");
 
-class Event extends Model {
-  static associate(models) {
-    // Un evento tiene muchos EntryPasses
-    Event.hasMany(models.EntryPass, {
-      as: "entryPasses",
-      foreignKey: "eventId",
-      sourceKey: "id",
-    });
-  }
-}
+class Event extends Model { }
 
 Event.init(
   {
@@ -35,25 +26,18 @@ Event.init(
       type: DataTypes.STRING(20),
       allowNull: false,
       defaultValue: "public",
-      validate: { isIn: [["public", "subs_and_public", "subs_only"]] },
     },
     autoEnrollAnchor: {
       type: DataTypes.STRING(20),
       allowNull: false,
       defaultValue: "event_start",
-      validate: { isIn: [["event_start", "now"]] },
     },
-    qrEnabled: {
-      type: DataTypes.BOOLEAN,
-      allowNull: false,
-      defaultValue: false,
-    },
+    qrEnabled: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   },
   {
     sequelize,
     modelName: "Event",
-    tableName: "Events", // 👈 nombre real de la tabla
-    underscored: false,
+    tableName: "Events",
     timestamps: true,
   }
 );

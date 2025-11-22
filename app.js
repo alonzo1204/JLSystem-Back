@@ -3,6 +3,7 @@ require("dotenv").config();
 const cors = require("cors");
 const sequelize = require("./db/connection");
 require("./models/event");
+require("./models/entryPass");
 require("./models/user");
 require("./models/RaffleNumber");
 require("./models/admin");
