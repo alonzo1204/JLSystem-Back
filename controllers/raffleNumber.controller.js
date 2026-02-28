@@ -196,7 +196,7 @@ exports.getTicketsByDni = async (req, res) => {
         total: 0,
         dni,
         eventId: eventId || null,
-        message: "Gracias por registrarte, tu pago está siendo validado y la generación de tus Tickets se realizará el mismo día del sorteo.",
+        message: "Gracias por registrarte, tu pago está siendo validado.",
         tickets: [],
       });
     }
@@ -216,7 +216,7 @@ exports.getTicketsByDni = async (req, res) => {
         total: 0,
         dni,
         eventId: eventId || null,
-        message: "Tu pago fue validado. Tus tickets se están generando.",
+        message: "Tu pago fue validado. La generación de tus Tickets se realizará el mismo día del sorteo.",
         tickets: [],
       });
     }
