@@ -565,6 +565,7 @@ exports.meList = async (req, res) => {
       storagePath: p.storagePath,
       qrUrl: p.qrUrl,
       createdAt: p.createdAt,
+      usedAt: p.usedAt,
       event: p.event
         ? {
             id: p.event.id,
