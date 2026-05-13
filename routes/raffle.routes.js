@@ -19,9 +19,9 @@ router.get("/by-dni", raffleController.getTicketsByDni);
 
 // Consultar los números generados x DNI y los ordena x event
 router.get(
-  "/client/:id",
+  "/dni/:dni",
   verifyClientOrAdmin,
-  raffleController.getTicketsByClient
+  raffleController.getTicketsByDniGrouped
 );
 
 router.get("/report/:eventId", raffleController.getRaffleReport);

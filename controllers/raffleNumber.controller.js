@@ -309,28 +309,24 @@ exports.getRaffleNumbers = async (req, res) => {
   }
 };
 
-// Obtener tickets agrupados por evento
-exports.getTicketsByClient = async (req, res) => {
+// ============================================
+// Obtener tickets agrupados por DNI
+// ============================================
+
+exports.getTicketsByDniGrouped = async (
+  req,
+  res
+) => {
 
   try {
 
-    const clientId = Number(req.params.id);
+    const dni = String(
+      req.params.dni || ""
+    ).trim();
 
-    if (
-      !Number.isFinite(clientId) ||
-      clientId <= 0
-    ) {
+    if (!dni) {
       return res.status(400).json({
-        error: "ID de cliente inválido"
-      });
-    }
-
-    // Buscar cliente
-    const user = await User.findByPk(clientId);
-
-    if (!user) {
-      return res.status(404).json({
-        error: "Cliente no encontrado"
+        error: "DNI requerido"
       });
     }
 
@@ -338,9 +334,7 @@ exports.getTicketsByClient = async (req, res) => {
     const raffleNumbers =
       await RaffleNumber.findAll({
 
-        where: {
-          dni: user.dni
-        },
+        where: { dni },
 
         include: [
           {
@@ -373,6 +367,7 @@ exports.getTicketsByClient = async (req, res) => {
 
       if (!event) continue;
 
+      // Crear grupo
       if (!grouped[event.id]) {
 
         grouped[event.id] = {
@@ -388,16 +383,20 @@ exports.getTicketsByClient = async (req, res) => {
 
           totalTickets: 0,
 
-          tickets: [],
-
-          _open: false
+          tickets: []
         };
       }
 
+      // Agregar ticket
       grouped[event.id].tickets.push({
+
         id: ticket.id,
+
+        // ESTE ES EL TICKET REAL
         number: ticket.number,
+
         code: ticket.code,
+
         createdAt: ticket.createdAt,
       });
 
@@ -405,6 +404,7 @@ exports.getTicketsByClient = async (req, res) => {
     }
 
     return res.json({
+
       totalEvents:
         Object.keys(grouped).length,
 
@@ -415,7 +415,7 @@ exports.getTicketsByClient = async (req, res) => {
   } catch (error) {
 
     console.error(
-      "Error getTicketsByClient:",
+      "Error getTicketsByDniGrouped:",
       error
     );
 
