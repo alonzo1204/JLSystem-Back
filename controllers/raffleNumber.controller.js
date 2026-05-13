@@ -309,6 +309,123 @@ exports.getRaffleNumbers = async (req, res) => {
   }
 };
 
+// Obtener tickets agrupados por evento
+exports.getTicketsByClient = async (req, res) => {
+
+  try {
+
+    const clientId = Number(req.params.id);
+
+    if (
+      !Number.isFinite(clientId) ||
+      clientId <= 0
+    ) {
+      return res.status(400).json({
+        error: "ID de cliente inválido"
+      });
+    }
+
+    // Buscar cliente
+    const user = await User.findByPk(clientId);
+
+    if (!user) {
+      return res.status(404).json({
+        error: "Cliente no encontrado"
+      });
+    }
+
+    // Buscar tickets
+    const raffleNumbers =
+      await RaffleNumber.findAll({
+
+        where: {
+          dni: user.dni
+        },
+
+        include: [
+          {
+            model: Event,
+            as: "event",
+
+            attributes: [
+              "id",
+              "eventCode",
+              "name",
+              "imageUrl",
+              "startDate",
+              "endDate"
+            ]
+          }
+        ],
+
+        order: [
+          ["eventId", "DESC"],
+          ["number", "ASC"]
+        ]
+      });
+
+    // Agrupar
+    const grouped = {};
+
+    for (const ticket of raffleNumbers) {
+
+      const event = ticket.event;
+
+      if (!event) continue;
+
+      if (!grouped[event.id]) {
+
+        grouped[event.id] = {
+
+          event: {
+            id: event.id,
+            eventCode: event.eventCode,
+            name: event.name,
+            imageUrl: event.imageUrl,
+            startDate: event.startDate,
+            endDate: event.endDate,
+          },
+
+          totalTickets: 0,
+
+          tickets: [],
+
+          _open: false
+        };
+      }
+
+      grouped[event.id].tickets.push({
+        id: ticket.id,
+        number: ticket.number,
+        code: ticket.code,
+        createdAt: ticket.createdAt,
+      });
+
+      grouped[event.id].totalTickets++;
+    }
+
+    return res.json({
+      totalEvents:
+        Object.keys(grouped).length,
+
+      events:
+        Object.values(grouped)
+    });
+
+  } catch (error) {
+
+    console.error(
+      "Error getTicketsByClient:",
+      error
+    );
+
+    return res.status(500).json({
+      error:
+        "Error obteniendo tickets"
+    });
+  }
+};
+
 exports.exportSortedRaffleNumbersExcel = async (req, res) => {
   const { eventId, code } = req.query;
 

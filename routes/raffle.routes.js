@@ -1,6 +1,8 @@
 const express = require("express");
 const router = express.Router();
 const raffleController = require("../controllers/raffleNumber.controller");
+const {  verifyClientOrAdmin } = require("../middleware/auth");
+
 
 // Generar números aleatorios para los usuarios de un evento
 router.post("/generate-raffle-numbers", raffleController.generateRaffleNumbers);
@@ -14,6 +16,13 @@ router.get(
 
 // Consultar los números generados x DNI
 router.get("/by-dni", raffleController.getTicketsByDni);
+
+// Consultar los números generados x DNI y los ordena x event
+router.get(
+  "/client/:id",
+  verifyClientOrAdmin,
+  raffleController.getTicketsByClient
+);
 
 router.get("/report/:eventId", raffleController.getRaffleReport);
 
