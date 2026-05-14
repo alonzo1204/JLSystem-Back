@@ -336,8 +336,61 @@ const sendEntryQrEmail = async ({
               font-size:13px;
               line-height:1.8;
             ">
-              JLvozpasala · Ninja Racing Club 🥷💚
+              JLvozpasala
             </div>
+
+            <!-- TERMS -->
+<div style="
+  margin-top:36px;
+  padding:24px;
+  border-radius:22px;
+  background:#101010;
+  border:1px solid rgba(255,255,255,.05);
+">
+
+  <div style="
+    font-size:17px;
+    font-weight:bold;
+    margin-bottom:16px;
+    color:#00ff88;
+  ">
+    Términos, condiciones y recomendaciones
+  </div>
+
+  <div style="
+    font-size:13px;
+    line-height:1.9;
+    opacity:.72;
+    color:#ffffff;
+  ">
+
+    • Cada ticket emitido contiene un código QR único, irrepetible y validado electrónicamente por el sistema.<br><br>
+
+    • El acceso al evento será permitido únicamente al primer escaneo válido realizado en puerta.<br><br>
+
+    • No compartas capturas, PDFs, enlaces, códigos QR ni este correo con terceros. Cualquier filtración podría comprometer la validez de tu entrada.<br><br>
+
+    • JLvozpasala y Ninja Racing Club no se responsabilizan por el uso indebido, distribución, reenvío, duplicación o compartición voluntaria de tickets por parte del usuario.<br><br>
+
+    • Los tickets alterados, manipulados, revendidos o detectados en múltiples dispositivos podrán ser invalidados automáticamente por el sistema sin previo aviso.<br><br>
+
+    • La organización se reserva el derecho de admisión y validación de identidad al momento del ingreso al evento.<br><br>
+
+    • En caso de actividad sospechosa, fraude, duplicidad o intento de acceso simultáneo, el ticket podrá ser bloqueado preventiva o permanentemente.<br><br>
+
+    • La reventa no autorizada de entradas queda estrictamente prohibida y podría generar la anulación inmediata del código QR asociado.<br><br>
+
+    • Se recomienda conservar este correo y descargar los tickets con anticipación para evitar inconvenientes de conexión o acceso durante el ingreso al evento.<br><br>
+
+    • El usuario es responsable de mantener la confidencialidad y seguridad de sus entradas digitales.<br><br>
+
+    • JLvozpasala actúa como plataforma tecnológica de gestión y validación digital de entradas, por lo que el acceso final estará sujeto al cumplimiento de las normas establecidas por la organización del evento.<br><br>
+
+    • Al utilizar este ticket, el usuario acepta automáticamente los presentes términos y condiciones de uso.
+
+  </div>
+
+</div>
 
           </div>
 
