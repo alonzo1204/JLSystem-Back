@@ -176,12 +176,17 @@ const sendEntryQrEmail = async ({
             <div style="
               font-size:18px;
               font-weight:700;
+              text-align:center;
               margin-bottom:16px;
               color:#00ff88;
             ">
               Ticket ${ticket.number}
             </div>
 
+
+            <div style="
+  text-align:center;
+">
             <a
               href="${ticket.pdfUrl}"
               target="_blank"
@@ -205,7 +210,7 @@ const sendEntryQrEmail = async ({
             >
               Ver Ticket PDF
             </a>
-
+          </div>
           </div>
         `;
       })
@@ -309,6 +314,7 @@ const sendEntryQrEmail = async ({
               <div style="
                 font-size:22px;
                 font-weight:bold;
+                text-align:center;
                 margin-bottom:10px;
                 color:#ffffff;
               ">
@@ -318,6 +324,7 @@ const sendEntryQrEmail = async ({
               <div style="
                 opacity:.7;
                 font-size:14px;
+                text-align:center;
               ">
                 Total de entradas:
                 <strong>${tickets.length}</strong>
@@ -327,17 +334,6 @@ const sendEntryQrEmail = async ({
 
             <!-- TICKETS -->
             ${ticketsHtml}
-
-            <!-- FOOTER -->
-            <div style="
-              margin-top:36px;
-              text-align:center;
-              opacity:.55;
-              font-size:13px;
-              line-height:1.8;
-            ">
-              JLvozpasala
-            </div>
 
             <!-- TERMS -->
 <div style="
@@ -353,6 +349,7 @@ const sendEntryQrEmail = async ({
     font-weight:bold;
     margin-bottom:16px;
     color:#00ff88;
+      text-align:center;
   ">
     Términos, condiciones y recomendaciones
   </div>
@@ -370,7 +367,7 @@ const sendEntryQrEmail = async ({
 
     • No compartas capturas, PDFs, enlaces, códigos QR ni este correo con terceros. Cualquier filtración podría comprometer la validez de tu entrada.<br><br>
 
-    • JLvozpasala y Ninja Racing Club no se responsabilizan por el uso indebido, distribución, reenvío, duplicación o compartición voluntaria de tickets por parte del usuario.<br><br>
+    • JLvozpasala no se responsabilizan por el uso indebido, distribución, reenvío, duplicación o compartición voluntaria de tickets por parte del usuario.<br><br>
 
     • Los tickets alterados, manipulados, revendidos o detectados en múltiples dispositivos podrán ser invalidados automáticamente por el sistema sin previo aviso.<br><br>
 
@@ -391,6 +388,17 @@ const sendEntryQrEmail = async ({
   </div>
 
 </div>
+
+            <!-- FOOTER -->
+            <div style="
+              margin-top:36px;
+              text-align:center;
+              opacity:.55;
+              font-size:13px;
+              line-height:1.8;
+            ">
+              JLVozPasala
+            </div>
 
           </div>
 
