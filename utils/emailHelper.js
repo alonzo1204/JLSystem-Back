@@ -155,7 +155,7 @@ const sendEntryQrEmail = async ({
     // ======================================================
 
     const logoUrl =
-      `${process.env.APP_URL}/public-assets/logoJL.png`;
+      "https://firebasestorage.googleapis.com/v0/b/jlvozpasala2025.firebasestorage.app/o/public%2FJL%2FlogoJL.png?alt=media&token=0d07ae73-8fd9-4797-8d0e-aa80cda657c2";
 
     // ======================================================
     // TICKETS HTML
