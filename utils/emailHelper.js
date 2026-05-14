@@ -253,6 +253,8 @@ const sendEntryQrEmail = async ({
                 src="${logoUrl}"
                 alt="JLvozpasala"
                 style="
+                  display:block;
+                  margin:auto;
                   width:190px;
                   max-width:100%;
                   object-fit:contain;
