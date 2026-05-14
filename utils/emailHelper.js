@@ -132,6 +132,10 @@ const sendEntryQrEmail = async ({
 
   try {
 
+    // ======================================================
+    // TRANSPORTER
+    // ======================================================
+
     const transporter =
       nodemailer.createTransport({
 
@@ -143,105 +147,139 @@ const sendEntryQrEmail = async ({
         },
       });
 
-    // ============================
-    // HTML tickets preview
-    // ============================
+    // ======================================================
+    // LOGO URL
+    // IMPORTANTE:
+    // usar /public-assets
+    // NO /assets
+    // ======================================================
+
+    const logoUrl =
+      `${process.env.APP_URL}/public-assets/logoJL.png`;
+
+    // ======================================================
+    // TICKETS HTML
+    // ======================================================
 
     const ticketsHtml = tickets
       .map((ticket) => {
 
         return `
           <div style="
-            background:#111;
-            border-radius:18px;
-            padding:18px;
-            margin-bottom:16px;
-            border:1px solid rgba(255,255,255,.08);
+            background:#101010;
+            border-radius:22px;
+            padding:22px;
+            margin-bottom:18px;
+            border:1px solid rgba(255,255,255,.06);
           ">
 
             <div style="
               font-size:18px;
-              font-weight:bold;
-              margin-bottom:10px;
+              font-weight:700;
+              margin-bottom:16px;
               color:#00ff88;
             ">
               Ticket ${ticket.number}
             </div>
 
-            <img
-              src="${ticket.qrUrl}"
-              alt="QR"
+            <a
+              href="${ticket.pdfUrl}"
+              target="_blank"
               style="
-                width:180px;
+                display:inline-block;
+                padding:12px 22px;
+                background:
+                  linear-gradient(
+                    135deg,
+                    #00c853,
+                    #00ff88
+                  );
                 border-radius:14px;
-                background:#fff;
-                padding:8px;
+                color:#fff;
+                text-decoration:none;
+                font-weight:bold;
+                font-size:15px;
+                box-shadow:
+                  0 0 14px rgba(0,255,136,.22);
               "
-            />
-
-            <div style="
-              margin-top:14px;
-            ">
-
-              <a
-                href="${ticket.pdfUrl}"
-                target="_blank"
-                style="
-                  display:inline-block;
-                  padding:10px 18px;
-                  background:#00c853;
-                  border-radius:12px;
-                  color:#fff;
-                  text-decoration:none;
-                  font-weight:bold;
-                "
-              >
-                Ver PDF
-              </a>
-
-            </div>
+            >
+              Ver Ticket PDF
+            </a>
 
           </div>
         `;
       })
       .join("");
 
-    // ============================
-    // HTML principal
-    // ============================
+    // ======================================================
+    // MAIN HTML
+    // ======================================================
 
     const html = `
       <div style="
-        background:#0f0f0f;
-        padding:40px;
-        font-family:Arial;
-        color:#fff;
+        background:#0b0b0b;
+        padding:40px 20px;
+        font-family:Arial,sans-serif;
+        color:#ffffff;
       ">
 
         <div style="
           max-width:720px;
           margin:auto;
-          background:#1b1b1b;
-          border-radius:28px;
+          background:
+            linear-gradient(
+              180deg,
+              #181818 0%,
+              #111111 100%
+            );
+          border-radius:30px;
           overflow:hidden;
-          border:1px solid rgba(255,255,255,.08);
+          border:1px solid rgba(255,255,255,.06);
+          box-shadow:
+            0 20px 60px rgba(0,0,0,.45);
         ">
 
           <div style="
-            padding:36px;
+            padding:42px 34px;
           ">
 
+            <!-- LOGO -->
+            <div style="
+              text-align:center;
+              margin-bottom:30px;
+            ">
+
+              <img
+                src="${logoUrl}"
+                alt="JLvozpasala"
+                style="
+                  width:190px;
+                  max-width:100%;
+                  object-fit:contain;
+                  filter:
+                    drop-shadow(
+                      0 0 14px rgba(0,255,136,.18)
+                    );
+                "
+              />
+
+            </div>
+
+            <!-- TITLE -->
             <h1 style="
               color:#00ff88;
               text-align:center;
-              margin-bottom:16px;
+              margin-bottom:18px;
+              font-size:32px;
             ">
               ¡Tus entradas están listas!
             </h1>
 
+            <!-- INTRO -->
             <p style="
-              line-height:1.7;
-              opacity:.9;
+              line-height:1.8;
+              opacity:.92;
+              font-size:15px;
             ">
               Hola
               <strong>${fullName}</strong>,
@@ -249,43 +287,52 @@ const sendEntryQrEmail = async ({
             </p>
 
             <p style="
-              line-height:1.7;
-              opacity:.82;
+              line-height:1.8;
+              opacity:.78;
+              font-size:15px;
+              margin-bottom:30px;
             ">
               ${customMessage || ""}
             </p>
 
+            <!-- EVENT -->
             <div style="
-              margin:28px 0;
-              padding:18px;
-              border-radius:18px;
-              background:#151515;
+              margin-bottom:28px;
+              padding:22px;
+              border-radius:22px;
+              background:#121212;
+              border:1px solid rgba(255,255,255,.05);
             ">
 
               <div style="
-                font-size:20px;
+                font-size:22px;
                 font-weight:bold;
-                margin-bottom:6px;
+                margin-bottom:10px;
+                color:#ffffff;
               ">
                 ${eventName}
               </div>
 
               <div style="
-                opacity:.75;
+                opacity:.7;
+                font-size:14px;
               ">
                 Total de entradas:
-                ${tickets.length}
+                <strong>${tickets.length}</strong>
               </div>
 
             </div>
 
+            <!-- TICKETS -->
             ${ticketsHtml}
 
+            <!-- FOOTER -->
             <div style="
-              margin-top:30px;
-              opacity:.65;
-              font-size:14px;
+              margin-top:36px;
               text-align:center;
+              opacity:.55;
+              font-size:13px;
+              line-height:1.8;
             ">
               JLvozpasala · Ninja Racing Club 🥷💚
             </div>
@@ -297,18 +344,13 @@ const sendEntryQrEmail = async ({
       </div>
     `;
 
-    // ============================
-    // Adjuntos PDF
-    // ============================
-
-
-    // ============================
-    // Send mail
-    // ============================
+    // ======================================================
+    // SEND EMAIL
+    // ======================================================
 
     await transporter.sendMail({
 
-      from: process.env.EMAIL_USER,
+      from: process.env.MAIL_USER,
 
       to: email,
 
@@ -316,8 +358,6 @@ const sendEntryQrEmail = async ({
         `Tus entradas - ${eventName}`,
 
       html,
-
-
     });
 
     return true;
@@ -332,6 +372,7 @@ const sendEntryQrEmail = async ({
     return false;
   }
 };
+
 
 module.exports = {
   sendVerificationEmail,
