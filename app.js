@@ -47,7 +47,10 @@ const corsOptions = {
 app.use(cors(corsOptions));
 app.options("*", cors(corsOptions));
 app.use(express.json());
-
+app.use(
+  "/public-assets",
+  express.static("assets")
+);
 app.get("/", (req, res) => {
   res.send("¡Bienvenido a JL-WebSystem API!");
 });
