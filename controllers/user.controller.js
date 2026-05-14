@@ -227,72 +227,72 @@ exports.findUsersByEventCode = async (req, res) => {
 // ========================================
 
 exports.sendQrAccessEmail =
-  async (req, res) => {
+async (req, res) => {
 
-    try {
+  try {
 
-      const {
-        email,
-        fullName,
-        eventName,
-        customMessage,
-        tickets = [],
-      } = req.body;
+    const {
+      email,
+      fullName,
+      eventName,
+      customMessage,
+      tickets = [],
+    } = req.body;
 
-      if (
-        !email ||
-        !eventName
-      ) {
-        return res.status(400).json({
-          error:
-            "Datos incompletos"
-        });
-      }
-
-      if (!tickets.length) {
-
-        return res.status(400).json({
-          error:
-            "No hay tickets para enviar"
-        });
-      }
-
-      const sent =
-        await sendEntryQrEmail({
-
-          email,
-
-          fullName,
-
-          eventName,
-
-          customMessage,
-
-          tickets,
-        });
-
-      if (!sent) {
-
-        return res.status(500).json({
-          error:
-            "No se pudo enviar el correo"
-        });
-      }
-
-      return res.json({
-
-        message:
-          "Correo enviado correctamente"
-      });
-
-    } catch (error) {
-
-      console.error(error);
-
-      return res.status(500).json({
-
+    if (
+      !email ||
+      !eventName
+    ) {
+      return res.status(400).json({
         error:
-          "Error enviando correo"
+          "Datos incompletos"
       });
     }
-  };
+
+    if (!tickets.length) {
+
+      return res.status(400).json({
+        error:
+          "No hay tickets para enviar"
+      });
+    }
+
+    const sent =
+      await sendEntryQrEmail({
+
+        email,
+
+        fullName,
+
+        eventName,
+
+        customMessage,
+
+        tickets,
+      });
+
+    if (!sent) {
+
+      return res.status(500).json({
+        error:
+          "No se pudo enviar el correo"
+      });
+    }
+
+    return res.json({
+
+      message:
+        "Correo enviado correctamente"
+    });
+
+  } catch (error) {
+
+    console.error(error);
+
+    return res.status(500).json({
+
+      error:
+        "Error enviando correo"
+    });
+  }
+};
