@@ -65,11 +65,6 @@ app.use("/api/subscriptions", require("./routes/subscription.routes"));
 
 
 const PORT = process.env.PORT || 3000;
-
-app.use(
-  "/assets",
-  express.static("assets")
-);
 app.listen(PORT, async () => {
   try {
     await sequelize.sync();
@@ -78,4 +73,3 @@ app.listen(PORT, async () => {
     console.error("Failed to sync database:", err);
   }
 });
-
