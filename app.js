@@ -73,4 +73,3 @@ app.listen(PORT, async () => {
     console.error("Failed to sync database:", err);
   }
 });
-
