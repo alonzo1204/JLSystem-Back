@@ -8,6 +8,13 @@ const User = sequelize.define(
   {
     firstName: { type: DataTypes.STRING, allowNull: false },
     lastName: { type: DataTypes.STRING, allowNull: false },
+    email: {
+      type: DataTypes.STRING,
+      allowNull: true,
+      validate: {
+        isEmail: true,
+      },
+    },
     dni: { type: DataTypes.STRING(20), allowNull: false }, // ↑20
     phone: {
       type: DataTypes.STRING(20), // ↑20
@@ -66,7 +73,8 @@ const User = sequelize.define(
       type: DataTypes.BOOLEAN,
       allowNull: true,
       defaultValue: false,
-      },
+    },
+
   },
   {
     tableName: "Users",

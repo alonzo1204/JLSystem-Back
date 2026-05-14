@@ -8,6 +8,7 @@ const transporter = nodemailer.createTransport({
   },
 });
 
+
 const sendVerificationEmail = async (email, token) => {
   const verificationLink = `${process.env.FRONTEND_URL}/verify-email?token=${token}`;
   const mailOptions = {
@@ -114,10 +115,262 @@ const sendTemporaryPasswordEmail = async (email, tempPassword) => {
   });
 };
 
+// ========================================
+// Email QR entrada evento
+// ========================================
+
+// ========================================
+// Email entradas QR múltiples
+// ========================================
+
+const sendEntryQrEmail = async ({
+  email,
+  fullName,
+  eventName,
+  customMessage,
+  tickets = [],
+}) => {
+
+  try {
+
+    const transporter =
+      nodemailer.createTransport({
+
+        service: "gmail",
+
+        auth: {
+          user: process.env.MAIL_USER,
+          pass: process.env.MAIL_PASS,
+        },
+      });
+
+    // =====================================
+    // Logo URL
+    // =====================================
+
+    const logoUrl =
+      `${process.env.APP_URL}/assets/logoJL.png`;
+
+    // =====================================
+    // HTML tickets
+    // =====================================
+
+    const ticketsHtml = tickets
+      .map((ticket) => {
+
+        return `
+          <div style="
+            background:#101010;
+            border-radius:22px;
+            padding:22px;
+            margin-bottom:18px;
+            border:1px solid rgba(255,255,255,.06);
+          ">
+
+            <div style="
+              font-size:18px;
+              font-weight:700;
+              margin-bottom:16px;
+              color:#00ff88;
+            ">
+              Ticket ${ticket.number}
+            </div>
+
+            <a
+              href="${ticket.pdfUrl}"
+              target="_blank"
+              style="
+                display:inline-block;
+                padding:12px 22px;
+                background:
+                  linear-gradient(
+                    135deg,
+                    #00c853,
+                    #00ff88
+                  );
+                border-radius:14px;
+                color:#fff;
+                text-decoration:none;
+                font-weight:bold;
+                font-size:15px;
+                box-shadow:
+                  0 0 14px rgba(0,255,136,.22);
+              "
+            >
+              Ver Ticket PDF
+            </a>
+
+          </div>
+        `;
+      })
+      .join("");
+
+    // =====================================
+    // HTML principal
+    // =====================================
+
+    const html = `
+      <div style="
+        background:#0b0b0b;
+        padding:40px 20px;
+        font-family:Arial,sans-serif;
+        color:#ffffff;
+      ">
+
+        <div style="
+          max-width:720px;
+          margin:auto;
+          background:
+            linear-gradient(
+              180deg,
+              #181818 0%,
+              #111111 100%
+            );
+          border-radius:30px;
+          overflow:hidden;
+          border:1px solid rgba(255,255,255,.06);
+          box-shadow:
+            0 20px 60px rgba(0,0,0,.45);
+        ">
+
+          <div style="
+            padding:42px 34px;
+          ">
+
+            <!-- Logo -->
+            <div style="
+              text-align:center;
+              margin-bottom:30px;
+            ">
+
+              <img
+                src="${logoUrl}"
+                alt="JLvozpasala"
+                style="
+                  width:190px;
+                  max-width:100%;
+                  object-fit:contain;
+                  filter:
+                    drop-shadow(
+                      0 0 14px rgba(0,255,136,.18)
+                    );
+                "
+              />
+
+            </div>
+
+            <!-- Title -->
+            <h1 style="
+              color:#00ff88;
+              text-align:center;
+              margin-bottom:18px;
+              font-size:32px;
+            ">
+              ¡Tus entradas están listas!
+            </h1>
+
+            <!-- Intro -->
+            <p style="
+              line-height:1.8;
+              opacity:.92;
+              font-size:15px;
+            ">
+              Hola
+              <strong>${fullName}</strong>,
+              tu pago fue validado correctamente.
+            </p>
+
+            <p style="
+              line-height:1.8;
+              opacity:.78;
+              font-size:15px;
+              margin-bottom:30px;
+            ">
+              ${customMessage || ""}
+            </p>
+
+            <!-- Event Card -->
+            <div style="
+              margin-bottom:28px;
+              padding:22px;
+              border-radius:22px;
+              background:#121212;
+              border:1px solid rgba(255,255,255,.05);
+            ">
+
+              <div style="
+                font-size:22px;
+                font-weight:bold;
+                margin-bottom:10px;
+                color:#ffffff;
+              ">
+                ${eventName}
+              </div>
+
+              <div style="
+                opacity:.7;
+                font-size:14px;
+              ">
+                Total de entradas:
+                <strong>${tickets.length}</strong>
+              </div>
+
+            </div>
+
+            <!-- Tickets -->
+            ${ticketsHtml}
+
+            <!-- Footer -->
+            <div style="
+              margin-top:36px;
+              text-align:center;
+              opacity:.55;
+              font-size:13px;
+              line-height:1.8;
+            ">
+              JLvozpasala · Ninja Racing Club 🥷💚
+            </div>
+
+          </div>
+
+        </div>
+
+      </div>
+    `;
+
+    // =====================================
+    // Send email
+    // =====================================
+
+    await transporter.sendMail({
+
+      from: process.env.MAIL_USER,
+
+      to: email,
+
+      subject:
+        `Tus entradas - ${eventName}`,
+
+      html,
+    });
+
+    return true;
+
+  } catch (error) {
+
+    console.error(
+      "sendEntryQrEmail error:",
+      error
+    );
+
+    return false;
+  }
+};
 
 module.exports = {
   sendVerificationEmail,
   sendSubscriptionEmail,
   sendCancellationEmail,
-  sendTemporaryPasswordEmail
+  sendTemporaryPasswordEmail,
+  sendEntryQrEmail
 };

@@ -62,7 +62,10 @@ app.use("/api/plans", require("./routes/plan.routes"));
 app.use("/api/brands", require("./routes/brand.routes"));
 app.use("/api/entry-passes", require("./routes/entrypass.routes"));
 app.use("/api/subscriptions", require("./routes/subscription.routes"));
-
+app.use(
+  "/assets",
+  express.static("assets")
+);
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, async () => {

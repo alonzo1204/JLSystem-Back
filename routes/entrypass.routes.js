@@ -35,7 +35,7 @@ router.get(
 );
 
 // ---- QR (SVG rotulado para cualquier code con permisos)
-router.get("/:code/qr.svg", verifyClientOrAdmin, ctrl.qrSvgLabeled);
+router.get("/:code/qr.svg", ctrl.qrSvgLabeled);
 
 // ---- PDF individual por code
 router.get("/:code/ticket.pdf", verifyClientOrAdmin, ctrl.ticketPdf);

@@ -1,5 +1,8 @@
 const User = require("../models/user");
 const Event = require("../models/event");
+const {
+  sendEntryQrEmail,
+} = require("../utils/emailHelper");
 
 // controllers/user.controller.js
 exports.create = async (req, res) => {
@@ -37,32 +40,32 @@ exports.create = async (req, res) => {
       ticketsBought = Math.floor(amountPaid / ticketPrice);
       hasPaid = true;
     } else if (partialAmountPaid > 0 && dni) {
-    // Pago parcial por ciclos
-    const totalBefore =
+      // Pago parcial por ciclos
+      const totalBefore =
         (await User.sum("partialAmountPaid", {
           where: { dni, eventId },
         })) || 0;
 
-    const totalAfter = totalBefore + partialAmountPaid;
+      const totalAfter = totalBefore + partialAmountPaid;
 
-    const isNewCycle = totalBefore % ticketPrice === 0;
-    const hasCompletedCycle = totalAfter % ticketPrice === 0;
+      const isNewCycle = totalBefore % ticketPrice === 0;
+      const hasCompletedCycle = totalAfter % ticketPrice === 0;
 
-    if (isNewCycle) {
-      ticketsBought = 1; // ticket provisional al iniciar un nuevo ciclo
+      if (isNewCycle) {
+        ticketsBought = 1; // ticket provisional al iniciar un nuevo ciclo
+      }
+
+      if (hasCompletedCycle) {
+        hasPaid = true;              // se completó el ciclo
+        finalAmountPaid = ticketPrice; // solo este registro refleja el monto total del ciclo
+      } else {
+        hasPaid = false;
+        finalAmountPaid = 0; // aún no se completó el ciclo
+      }
     }
-
-    if (hasCompletedCycle) {
-      hasPaid = true;              // se completó el ciclo
-      finalAmountPaid = ticketPrice; // solo este registro refleja el monto total del ciclo
-    } else {
-      hasPaid = false;
-      finalAmountPaid = 0; // aún no se completó el ciclo
-    }
-  }
 
     const sold =
-        (await User.sum("ticketsBought", { where: { eventId } })) || 0;
+      (await User.sum("ticketsBought", { where: { eventId } })) || 0;
 
     if (ticketsBought > 0 && sold + ticketsBought > eventCapacity) {
       const remaining = eventCapacity - sold;
@@ -214,3 +217,82 @@ exports.findUsersByEventCode = async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 };
+
+// ========================================
+// Enviar QR acceso
+// ========================================
+
+// ========================================
+// Enviar entradas QR
+// ========================================
+
+exports.sendQrAccessEmail =
+  async (req, res) => {
+
+    try {
+
+      const {
+        email,
+        fullName,
+        eventName,
+        customMessage,
+        tickets = [],
+      } = req.body;
+
+      if (
+        !email ||
+        !eventName
+      ) {
+        return res.status(400).json({
+          error:
+            "Datos incompletos"
+        });
+      }
+
+      if (!tickets.length) {
+
+        return res.status(400).json({
+          error:
+            "No hay tickets para enviar"
+        });
+      }
+
+      const sent =
+        await sendEntryQrEmail({
+
+          email,
+
+          fullName,
+
+          eventName,
+
+          customMessage,
+
+          tickets,
+        });
+
+      if (!sent) {
+
+        return res.status(500).json({
+          error:
+            "No se pudo enviar el correo"
+        });
+      }
+
+      return res.json({
+
+        message:
+          "Correo enviado correctamente"
+      });
+
+    } catch (error) {
+
+      console.error(error);
+
+      return res.status(500).json({
+
+        error:
+          "Error enviando correo"
+      });
+    }
+  };
