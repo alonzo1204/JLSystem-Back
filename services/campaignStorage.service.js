@@ -145,7 +145,7 @@ function createCampaign(event) {
         },
 
         config: {
-            delay: 1000,
+            delay: 2000,
             saveEvery: 10,
             maxRetries: 3,
         },
