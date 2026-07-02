@@ -457,11 +457,11 @@ class EmailQueueService {
             {
                 nombre: user.fullName,
                 dni: user.dni,
-                correos: user.emails,
-                totalCorreos: user.emails.length,
-                totalTickets: user.tickets.length,
-                primerTicket: user.tickets[0],
-                ultimoTicket: user.tickets[user.tickets.length - 1]
+                correos: user.emails ?? [],
+                totalCorreos: user.emails?.length ?? 0,
+                totalTickets: user.tickets?.length ?? 0,
+                primerTicket: user.tickets?.[0] ?? null,
+                ultimoTicket: user.tickets?.[user.tickets.length - 1] ?? null
             }
         );
 
@@ -473,13 +473,76 @@ class EmailQueueService {
 
         });
 
-        // CampaignLoggerService.info(
+        // =====================================================
+        // VALIDAR QUE EXISTAN CORREOS
+        // =====================================================
 
-        //     this.campaign,
+        if (!user.emails || user.emails.length === 0) {
 
-        //     `Procesando ${this.campaign.currentUser.name}`
+            this.campaign.failed++;
 
-        // );
+            this.campaign.processed++;
+
+            this.campaign.pending--;
+
+            const finishedAt = new Date();
+
+            const elapsed =
+                finishedAt.getTime() - startedAt.getTime();
+
+            this.campaign.participants.push({
+
+                dni: user.dni,
+
+                name: user.fullName,
+
+                emails: [],
+
+                tickets: user.tickets?.length ?? 0,
+
+                status: "ERROR",
+
+                startedAt,
+
+                finishedAt,
+
+                elapsed,
+
+                error: "El participante no tiene correos registrados."
+
+            });
+
+            CampaignLoggerService.error(
+
+                this.campaign,
+
+                "Participante omitido: no tiene correos registrados.",
+
+                {
+                    participante: user.fullName,
+                    dni: user.dni
+                }
+
+            );
+
+            this.updateStatistics();
+
+            this.updateProgress({
+
+                name: user.fullName,
+
+                emails: []
+
+            });
+
+            return;
+
+        }
+
+        // =====================================================
+        // ENVÍO DE CORREO
+        // =====================================================
+
 
         //------------------------------------
         // AQUÍ irá Gmail
