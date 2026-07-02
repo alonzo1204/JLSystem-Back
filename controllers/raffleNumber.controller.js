@@ -51,7 +51,11 @@ exports.generateRaffleNumbers = async (req, res) => {
       });
 
     const users = await User.findAll({
-      where: { eventId, status: true, ticketsBought: { [Op.gt]: 0 } },
+      where: {
+        eventId,
+        status: true,
+        ticketsBought: { [Op.gt]: 0 },
+      },
       order: [["code", "ASC"]],
     });
 
@@ -65,11 +69,13 @@ exports.generateRaffleNumbers = async (req, res) => {
       if (!grouped[u.code]) {
         grouped[u.code] = {
           dni: u.dni,
+          email: u.email,
           name: `${u.firstName} ${u.lastName}`,
           userId: u.id,
           ticketsUser: 0,
         };
       }
+
       grouped[u.code].ticketsUser += u.ticketsBought;
       totalCupos += u.ticketsBought;
     }
@@ -87,13 +93,14 @@ exports.generateRaffleNumbers = async (req, res) => {
       const availableNumbers = Array.from({ length: totalNumbers }, (_, i) =>
         pad(i + 1)
       );
-      shuffleArray(availableNumbers);
 
+      shuffleArray(availableNumbers);
       shuffleArray(availableNumbers);
 
       let idx = 0;
+
       for (const code of Object.keys(grouped)) {
-        const { ticketsUser, dni, name, userId } = grouped[code];
+        const { ticketsUser, dni, email, name, userId } = grouped[code];
         const cantidad = ticketsUser * numbersPerTicket;
 
         for (let i = 0; i < cantidad; i++) {
@@ -101,6 +108,7 @@ exports.generateRaffleNumbers = async (req, res) => {
             number: availableNumbers[idx++],
             code,
             dni,
+            email,
             name,
             userId,
             eventId,
@@ -113,7 +121,12 @@ exports.generateRaffleNumbers = async (req, res) => {
       const remainder = totalNumbers % MAX_PREFIXES;
 
       const allCodes = [];
-      for (let prefixIndex = 0; prefixIndex < MAX_PREFIXES; prefixIndex++) {
+
+      for (
+        let prefixIndex = 0;
+        prefixIndex < MAX_PREFIXES;
+        prefixIndex++
+      ) {
         const prefix = getLetterPrefix(prefixIndex);
         const count = prefixIndex < remainder ? base + 1 : base;
 
@@ -126,8 +139,9 @@ exports.generateRaffleNumbers = async (req, res) => {
       shuffleArray(finalCodes);
 
       let idx = 0;
+
       for (const code of Object.keys(grouped)) {
-        const { ticketsUser, dni, name, userId } = grouped[code];
+        const { ticketsUser, dni, email, name, userId } = grouped[code];
         const cantidad = ticketsUser * numbersPerTicket;
 
         for (let i = 0; i < cantidad; i++) {
@@ -135,6 +149,7 @@ exports.generateRaffleNumbers = async (req, res) => {
             number: finalCodes[idx++],
             code,
             dni,
+            email,
             name,
             userId,
             eventId,
@@ -144,9 +159,11 @@ exports.generateRaffleNumbers = async (req, res) => {
     }
 
     const transaction = await RaffleNumber.sequelize.transaction();
+
     try {
       await RaffleNumber.bulkCreate(raffleNumbers, { transaction });
       await event.update({ ticketsGenerated: true }, { transaction });
+
       await transaction.commit();
     } catch (error) {
       await transaction.rollback();
@@ -163,7 +180,9 @@ exports.generateRaffleNumbers = async (req, res) => {
     });
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: "Error generando números aleatorios" });
+    res.status(500).json({
+      error: "Error generando números aleatorios",
+    });
   }
 };
 
@@ -241,8 +260,19 @@ exports.getRaffleReport = async (req, res) => {
 
   try {
     const users = await User.findAll({
-      where: { eventId, status: true, ticketsBought: { [Op.gt]: 0 } },
-      attributes: ["id", "dni", "firstName", "lastName", "ticketsBought"],
+      where: {
+        eventId,
+        status: true,
+        ticketsBought: { [Op.gt]: 0 },
+      },
+      attributes: [
+        "id",
+        "dni",
+        "firstName",
+        "lastName",
+        "ticketsBought",
+        "email",
+      ],
       include: [
         {
           model: RaffleNumber,
@@ -263,6 +293,7 @@ exports.getRaffleReport = async (req, res) => {
 
       return {
         dni: u.dni,
+        email: u.email,
         name: `${u.firstName} ${u.lastName}`,
         ticketsComprados: u.ticketsBought,
         totalNumerosGenerados: numbers.length,
@@ -273,7 +304,7 @@ exports.getRaffleReport = async (req, res) => {
     res.json({
       eventId,
       totalUsuarios: report.length,
-      totalNumerosGenerados, // 🎯 agregado aquí
+      totalNumerosGenerados,
       data: report,
     });
   } catch (err) {
@@ -294,21 +325,65 @@ exports.getRaffleNumbers = async (req, res) => {
 
   try {
     const where = { eventId };
-    if (code) where.code = code.toUpperCase();
 
+    if (code) {
+      where.code = code.toUpperCase();
+    }
+
+    // Tickets generados
     const numbers = await RaffleNumber.findAll({
       where,
       order: [["code", "ASC"]],
-      attributes: ["number", "code", "dni", "name"],
+      attributes: [
+        "number",
+        "code",
+        "dni",
+        "name",
+      ],
     });
 
-    res.json({ count: numbers.length, numbers });
+    // Usuarios del evento
+    const users = await User.findAll({
+      where: { eventId },
+      attributes: ["dni", "email"],
+    });
+
+    // Agrupar correos por DNI
+    const emailMap = {};
+
+    for (const user of users) {
+
+      if (!emailMap[user.dni]) {
+        emailMap[user.dni] = [];
+      }
+
+      if (
+        user.email &&
+        !emailMap[user.dni].includes(user.email)
+      ) {
+        emailMap[user.dni].push(user.email);
+      }
+
+    }
+
+    // Agregar los correos a cada ticket
+    const response = numbers.map(ticket => ({
+      ...ticket.toJSON(),
+      emails: emailMap[ticket.dni] || []
+    }));
+
+    res.json({
+      count: response.length,
+      numbers: response,
+    });
+
   } catch (error) {
     console.error("Error al obtener números:", error);
-    res.status(500).json({ error: "Error interno al obtener los números" });
+    res.status(500).json({
+      error: "Error interno al obtener los números",
+    });
   }
 };
-
 // ============================================
 // Obtener tickets agrupados por DNI
 // ============================================
@@ -397,6 +472,8 @@ exports.getTicketsByDniGrouped = async (
 
         code: ticket.code,
 
+        email: ticket.email,
+
         createdAt: ticket.createdAt,
       });
 
@@ -435,21 +512,33 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
 
   try {
     const where = { eventId };
-    if (code) where.code = code.toUpperCase();
+
+    if (code) {
+      where.code = code.toUpperCase();
+    }
 
     const numbers = await RaffleNumber.findAll({
       where,
       order: [["code", "ASC"]],
-      attributes: ["number", "code", "dni", "name"],
+      attributes: [
+        "number",
+        "code",
+        "dni",
+        "email",
+        "name",
+      ],
     });
 
     // 🧠 Ordenar: A-Z, luego AA-XX, cada uno con sufijo ascendente
     const sortedNumbers = numbers.sort((a, b) => {
       const getParts = (str) => {
         const match = str.match(/^([A-ZÑ]+)?(\d+)$/i);
+
         if (!match) return ["", 0];
+
         const prefix = match[1] || "";
         const suffix = parseInt(match[2], 10);
+
         return [prefix, suffix];
       };
 
@@ -461,7 +550,10 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       }
 
       const prefixCompare = prefixA.localeCompare(prefixB);
-      if (prefixCompare !== 0) return prefixCompare;
+
+      if (prefixCompare !== 0) {
+        return prefixCompare;
+      }
 
       return suffixA - suffixB;
     });
@@ -469,12 +561,16 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
     // 📘 Crear Excel
     const workbook = new ExcelJS.Workbook();
 
+    // ============================
     // Hoja 1 - Tickets Ordenados
+    // ============================
     const worksheet = workbook.addWorksheet("Tickets Ordenados");
+
     worksheet.columns = [
       { header: "Número", key: "number", width: 12 },
       { header: "Código", key: "code", width: 12 },
-      { header: "DNI", key: "dni", width: 12 },
+      { header: "DNI", key: "dni", width: 15 },
+      { header: "Email", key: "email", width: 35 },
       { header: "Nombre", key: "name", width: 30 },
     ];
 
@@ -483,14 +579,19 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
         number: ticket.number,
         code: ticket.code,
         dni: ticket.dni,
+        email: ticket.email,
         name: ticket.name,
       });
     });
 
+    // ============================
     // Hoja 2 - Resumen por DNI
+    // ============================
     const resumenHoja = workbook.addWorksheet("Resumen por DNI");
+
     resumenHoja.columns = [
       { header: "DNI", key: "dni", width: 15 },
+      { header: "Email", key: "email", width: 35 },
       { header: "Nombre", key: "name", width: 30 },
       { header: "Cantidad de Códigos", key: "cantidad", width: 20 },
       { header: "Códigos", key: "codigos", width: 100 },
@@ -501,9 +602,11 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
 
     for (const ticket of numbers) {
       const dni = ticket.dni;
+
       if (!resumenMap.has(dni)) {
         resumenMap.set(dni, {
           dni,
+          email: ticket.email,
           name: ticket.name,
           codigos: [ticket.number],
         });
@@ -515,6 +618,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
     for (const resumen of resumenMap.values()) {
       resumenHoja.addRow({
         dni: resumen.dni,
+        email: resumen.email,
         name: resumen.name,
         cantidad: resumen.codigos.length,
         codigos: resumen.codigos.join(", "),
@@ -526,15 +630,21 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       "Content-Type",
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     );
+
     res.setHeader(
       "Content-Disposition",
       `attachment; filename="reporte_tickets_evento_${eventId}.xlsx"`
     );
 
     await workbook.xlsx.write(res);
+
     res.end();
+
   } catch (error) {
     console.error("Error al exportar Excel:", error);
-    res.status(500).json({ error: "Error interno al exportar Excel" });
+
+    res.status(500).json({
+      error: "Error interno al exportar Excel",
+    });
   }
 };

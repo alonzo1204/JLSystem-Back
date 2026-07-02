@@ -436,11 +436,446 @@ const sendEntryQrEmail = async ({
   }
 };
 
+// ======================================================
+// SEND RAFFLE TICKETS EMAIL
+// ======================================================
+const sendRaffleTicketsEmail = async ({
+  emails = [],
+  fullName,
+  dni,
+  eventName,
+  tickets = [],
+}) => {
+  try {
+    // ----------------------------------------
+    // Normalizar correos
+    // ----------------------------------------
+
+    const to = Array.isArray(emails)
+      ? emails.filter(Boolean).join(",")
+      : emails;
+
+    if (!to) {
+      throw new Error("No se especificó ningún correo.");
+    }
+
+    // ----------------------------------------
+    // Logo
+    // ----------------------------------------
+
+    const logoUrl =
+      "https://firebasestorage.googleapis.com/v0/b/jlvozpasala2025.firebasestorage.app/o/public%2FJL%2FlogoJL.png?alt=media&token=0d07ae73-8fd9-4797-8d0e-aa80cda657c2";
+
+    // ----------------------------------------
+    // Fecha
+    // ----------------------------------------
+
+    const generatedDate =
+      new Date().toLocaleString("es-PE", {
+        dateStyle: "long",
+        timeStyle: "short",
+      });
+
+    // ----------------------------------------
+    // Tickets
+    // ----------------------------------------
+
+    const ticketsHtml = tickets
+      .map(
+        (ticket) => `
+          <span
+            style="
+              display:inline-block;
+              margin:6px;
+              padding:10px 18px;
+              border-radius:14px;
+              background:linear-gradient(
+                135deg,
+                #00c853,
+                #00ff88
+              );
+              color:#ffffff;
+              font-size:15px;
+              font-weight:bold;
+              box-shadow:
+                0 0 10px rgba(0,255,136,.25);
+            "
+          >
+            ${ticket}
+          </span>
+      `
+      )
+      .join("");
+
+    // ----------------------------------------
+    // HTML
+    // ----------------------------------------
+
+    const html = `
+<div
+style="
+background:#0b0b0b;
+padding:40px 20px;
+font-family:Arial,sans-serif;
+color:#ffffff;
+">
+
+<div
+style="
+max-width:820px;
+margin:auto;
+background:
+linear-gradient(
+180deg,
+#181818,
+#101010
+);
+border-radius:28px;
+overflow:hidden;
+border:1px solid rgba(255,255,255,.05);
+box-shadow:
+0 25px 60px rgba(0,0,0,.45);
+">
+
+<div style="padding:42px;">
+
+<div
+style="
+text-align:center;
+margin-bottom:35px;
+">
+
+<img
+src="${logoUrl}"
+style="
+width:190px;
+max-width:100%;
+"
+/>
+
+</div>
+
+<h1
+style="
+text-align:center;
+font-size:34px;
+color:#00ff88;
+margin-bottom:12px;
+"
+>
+
+Tus números oficiales ya están listos
+
+</h1>
+
+<div
+style="
+text-align:center;
+opacity:.75;
+font-size:17px;
+margin-bottom:40px;
+"
+>
+
+${eventName}
+
+</div>
+
+<div
+style="
+background:#121212;
+border-radius:20px;
+padding:28px;
+margin-bottom:28px;
+border:1px solid rgba(255,255,255,.05);
+">
+
+<table
+width="100%"
+cellpadding="8"
+style="
+font-size:15px;
+">
+
+<tr>
+
+<td
+style="
+color:#00ff88;
+font-weight:bold;
+width:180px;
+"
+>
+
+Participante
+
+</td>
+
+<td>
+
+${fullName}
+
+</td>
+
+</tr>
+
+<tr>
+
+<td
+style="
+color:#00ff88;
+font-weight:bold;
+"
+>
+
+DNI
+
+</td>
+
+<td>
+
+${dni}
+
+</td>
+
+</tr>
+
+<tr>
+
+<td
+style="
+color:#00ff88;
+font-weight:bold;
+"
+>
+
+Correos registrados
+
+</td>
+
+<td>
+
+${Array.isArray(emails)
+        ? emails.join("<br>")
+        : emails}
+
+</td>
+
+</tr>
+
+<tr>
+
+<td
+style="
+color:#00ff88;
+font-weight:bold;
+"
+>
+
+Total de números
+
+</td>
+
+<td>
+
+${tickets.length}
+
+</td>
+
+</tr>
+
+<tr>
+
+<td
+style="
+color:#00ff88;
+font-weight:bold;
+"
+>
+
+Fecha de generación
+
+</td>
+
+<td>
+
+${generatedDate}
+
+</td>
+
+</tr>
+
+</table>
+
+</div>
+
+<div
+style="
+background:#121212;
+border-radius:20px;
+padding:30px;
+border:1px solid rgba(255,255,255,.05);
+margin-bottom:28px;
+">
+
+<div
+style="
+font-size:22px;
+font-weight:bold;
+text-align:center;
+margin-bottom:25px;
+color:#00ff88;
+">
+
+Tus números del sorteo
+
+</div>
+
+<div
+style="
+text-align:center;
+line-height:2;
+">
+
+${ticketsHtml}
+
+</div>
+
+</div>
+  
+<div
+style="
+background:#101010;
+border-radius:20px;
+padding:28px;
+border:1px solid rgba(255,255,255,.05);
+margin-bottom:28px;
+">
+
+<div
+style="
+font-size:22px;
+font-weight:bold;
+text-align:center;
+margin-bottom:18px;
+color:#00ff88;
+">
+
+Información importante
+
+</div>
+
+<div
+style="
+font-size:14px;
+line-height:1.9;
+opacity:.82;
+">
+
+• Estos son tus <strong>números oficiales</strong> para participar en el sorteo del evento.<br><br>
+
+• Conserva este correo hasta la realización del sorteo.<br><br>
+
+• Si registraste más de un correo electrónico, este mismo contenido fue enviado a todos los correos asociados a tu compra.<br><br>
+
+• Verifica cuidadosamente que la cantidad de números recibidos coincida con la cantidad adquirida.<br><br>
+
+• Estos números fueron generados automáticamente por el sistema y quedaron asociados de manera permanente a tu DNI.<br><br>
+
+• Ante cualquier consulta podrás comunicarte directamente con la organización del evento.
+
+</div>
+
+</div>
+
+<div
+style="
+margin-top:45px;
+padding-top:25px;
+border-top:1px solid rgba(255,255,255,.06);
+text-align:center;
+">
+
+<div
+style="
+font-size:15px;
+font-weight:bold;
+margin-bottom:10px;
+color:#00ff88;
+">
+
+JL Voz Pásala
+
+</div>
+
+<div
+style="
+font-size:13px;
+opacity:.55;
+line-height:1.8;
+">
+
+Este correo fue generado automáticamente por la plataforma
+<strong>JL Voz Pásala</strong>.
+
+<br><br>
+
+Evento:
+
+<strong>${eventName}</strong>
+
+</div>
+
+</div>
+
+</div>
+
+</div>
+
+</div>
+`;
+
+    // ======================================================
+    // SEND EMAIL
+    // ======================================================
+
+    await transporter.sendMail({
+
+      from: `"JL Voz Pásala" <${process.env.MAIL_USER}>`,
+
+      to,
+
+      subject: `🎟️ Tus números oficiales - ${eventName}`,
+
+      html
+
+    });
+
+    return true;
+
+  }
+  catch (error) {
+
+    console.error(
+
+      "sendRaffleTicketsEmail:",
+
+      error
+
+    );
+
+    return false;
+
+  }
+
+};
+
 
 module.exports = {
   sendVerificationEmail,
   sendSubscriptionEmail,
   sendCancellationEmail,
   sendTemporaryPasswordEmail,
-  sendEntryQrEmail
+  sendEntryQrEmail,
+  sendRaffleTicketsEmail
 };

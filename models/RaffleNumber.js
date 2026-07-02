@@ -20,6 +20,10 @@ const RaffleNumber = sequelize.define("RaffleNumber", {
     type: DataTypes.STRING,
     allowNull: false,
   },
+  email: {
+    type: DataTypes.STRING,
+    allowNull: true,
+  },
   ticketIndex: {
     type: DataTypes.INTEGER,
     allowNull: true, // útil si quieres saber de qué ticket vino
