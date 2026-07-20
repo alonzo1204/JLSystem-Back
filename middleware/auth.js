@@ -43,5 +43,41 @@ const verifyClientOrAdmin = (req, res, next) => {
   });
 };
 
+/* ==========================================================
+   API KEY (PAYCAP WEBHOOK)
+========================================================== */
 
-module.exports = { verifyToken, verifyAdmin, verifyClient, verifyClientOrAdmin };
+const verifyApiKey = (req, res, next) => {
+
+  const apiKey = req.header("x-api-key");
+
+  if (!apiKey) {
+
+    return res.status(401).json({
+
+      success: false,
+
+      message: "API Key requerida."
+
+    });
+
+  }
+
+  if (apiKey !== process.env.PAYCAP_API_KEY) {
+
+    return res.status(403).json({
+
+      success: false,
+
+      message: "API Key inválida."
+
+    });
+
+  }
+
+  return next();
+
+};
+
+
+module.exports = { verifyToken, verifyAdmin, verifyClient, verifyClientOrAdmin, verifyApiKey };

@@ -2,6 +2,7 @@ const express = require("express");
 require("dotenv").config();
 const cors = require("cors");
 const sequelize = require("./db/connection");
+const notificationSequelize = require("./db/notificationConnection");
 require("./models/event");
 require("./models/entryPass");
 require("./models/user");
@@ -13,6 +14,7 @@ require("./models/client");
 require("./models/emailVerification");
 require("./models/plan")
 require("./models/subscription");
+require("./models/PaymentNotification");
 
 const models = sequelize.models;
 
@@ -63,14 +65,22 @@ app.use("/api/brands", require("./routes/brand.routes"));
 app.use("/api/entry-passes", require("./routes/entrypass.routes"));
 app.use("/api/subscriptions", require("./routes/subscription.routes"));
 app.use("/api/campaign", require("./routes/campaign.routes"));
+app.use("/api/notification", require("./routes/paymentNotification.routes"));
 
 
-
+2
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, async () => {
   try {
+
     await sequelize.sync();
+    console.log("✅ Base principal sincronizada");
+
+    await notificationSequelize.sync();
+    console.log("✅ Base de notificaciones sincronizada");
+
     console.log(`JLSystem API running on http://localhost:${PORT}`);
+
   } catch (err) {
     console.error("Failed to sync database:", err);
   }
