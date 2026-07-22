@@ -8,7 +8,7 @@ const Client = require("../models/client");
 const EmailVerification = require("../models/emailVerification");
 const User = require("../models/user");
 const Event = require("../models/event");
-const { sendVerificationEmail, sendTemporaryPasswordEmail  } = require("../utils/emailHelper");
+const { sendVerificationEmail, sendTemporaryPasswordEmail } = require("../utils/emailHelper");
 const { generateTempPassword } = require("../utils/passwordHelper");
 /* --------------------- Helpers --------------------- */
 const pick = (obj, allowed) =>
@@ -17,7 +17,8 @@ const pick = (obj, allowed) =>
   );
 
 /* --------------------- 1) Registro --------------------- */
-exports.registerClient = async (req, res) => {sendTemporaryPasswordEmail
+exports.registerClient = async (req, res) => {
+  sendTemporaryPasswordEmail
   try {
     const {
       firstName,
@@ -140,6 +141,7 @@ exports.loginClient = async (req, res) => {
         lastName: client.lastName,
         dni: client.dni,
         imageUrl: client.imageUrl,
+        phone: client.phone
       },
     });
   } catch (err) {
