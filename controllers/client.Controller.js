@@ -129,7 +129,7 @@ exports.loginClient = async (req, res) => {
     const token = jwt.sign(
       { id: client.id, email: client.email, role: "client" },
       process.env.JWT_SECRET,
-      { expiresIn: "7d" }
+      { expiresIn: "30d" }
     );
 
     return res.json({
