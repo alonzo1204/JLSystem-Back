@@ -3,6 +3,7 @@ const sequelize = require("../db/connection");
 const crypto = require("crypto");
 const Event = require("./event");
 
+
 const User = sequelize.define(
   "User",
   {
@@ -73,6 +74,63 @@ const User = sequelize.define(
       type: DataTypes.BOOLEAN,
       allowNull: true,
       defaultValue: false,
+    },
+
+    // ======================================
+    // OCR & Payment Validation
+    // ======================================
+
+    ocrStatus: {
+      type: DataTypes.STRING(20),
+      allowNull: false,
+      defaultValue: "PENDING",
+    },
+
+    validationStatus: {
+      type: DataTypes.STRING(30),
+      allowNull: false,
+      defaultValue: "PENDING",
+    },
+
+    paymentNotificationId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+    },
+
+    ocrTransaction: {
+      type: DataTypes.JSONB,
+      allowNull: true,
+    },
+
+    ocrError: {
+      type: DataTypes.TEXT,
+      allowNull: true,
+    },
+
+    ocrAttempts: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      defaultValue: 0,
+    },
+
+    matchScore: {
+      type: DataTypes.DECIMAL(5, 2),
+      allowNull: true,
+    },
+
+    ocrStartedAt: {
+      type: DataTypes.DATE,
+      allowNull: true,
+    },
+
+    ocrFinishedAt: {
+      type: DataTypes.DATE,
+      allowNull: true,
+    },
+
+    matchedAt: {
+      type: DataTypes.DATE,
+      allowNull: true,
     },
 
   },

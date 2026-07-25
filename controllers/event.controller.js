@@ -2,28 +2,472 @@ const { Op } = require("sequelize");
 const Event = require("../models/event");
 const User = require("../models/user");
 const ExcelJS = require("exceljs");
+
+const sequelize = require("../db/connection");
+
+const {
+  generateRaffleBlockForEvent,
+} = require("./raffleNumber.controller");
+
+
 const {
   autoEnrollSubscribersForEvent,
 } = require("../services/autoEnroll.service");
 
-function shouldAutoEnroll(ev) {
-  return ["subs_only", "subs_and_public"].includes(ev.accessType);
+function shouldAutoEnroll(event) {
+  return [
+    "subs_only",
+    "subs_and_public",
+  ].includes(event.accessType);
 }
 
-exports.create = async (req, res) => {
-  try {
-    const created = await Event.create(req.body);
+// Conserva tus imports actuales para auto-enrolamiento
+// const {
+//   shouldAutoEnroll,
+//   autoEnrollSubscribersForEvent,
+// } = require("../...");
 
-    // Solo si el evento admite suscriptores
-    if (shouldAutoEnroll(created)) {
-      setImmediate(() => autoEnrollSubscribersForEvent(created.id));
+/**
+ * POST /api/events
+ * Crea un evento.
+ *
+ * INCREMENTAL_POOL:
+ * - genera automáticamente el primer bloque;
+ * - Bloque 1 = 3952 tickets;
+ * - deja todos los tickets como AVAILABLE;
+ * - raffleStatus = ACTIVE;
+ * - raffleCurrentCapacity = 3952.
+ *
+ * LEGACY:
+ * - crea solamente el evento;
+ * - no genera números;
+ * - los números se generan posteriormente
+ *   mediante generateRaffleNumbers().
+ */
+exports.create = async (req, res) => {
+
+  const transaction =
+    await sequelize.transaction();
+
+  try {
+
+    // ==================================================
+    // 1. VALIDAR MODO DE RIFA
+    // ==================================================
+
+    const allowedRaffleModes = [
+      "LEGACY",
+      "INCREMENTAL_POOL",
+    ];
+
+
+    const raffleMode =
+      allowedRaffleModes.includes(
+        req.body.raffleMode
+      )
+        ? req.body.raffleMode
+        : "INCREMENTAL_POOL";
+
+
+    // ==================================================
+    // 2. CONFIGURACIÓN DEL POOL
+    // ==================================================
+    //
+    // IMPORTANTE:
+    //
+    // raffleBlockSize se mantiene en Event
+    // por compatibilidad con el modelo/frontend.
+    //
+    // La generación REAL de los bloques ahora
+    // está definida en raffleNumber.controller:
+    //
+    // B1 = 3952
+    // B2 = 1976
+    // B3 = 1248
+    // B4 = 936
+    // B5 = 728
+    // B6 = 520
+    // B7 = 312
+    // B8 = 208
+    // B9 = 104
+    //
+    // Total = 9984.
+    //
+    // ==================================================
+
+    const raffleBlockSize =
+      3952;
+
+
+    const raffleMaxSuggested =
+      9984;
+
+
+    // ==================================================
+    // 3. CREAR EVENTO
+    // ==================================================
+
+    const created =
+      await Event.create(
+        {
+          eventCode:
+            req.body.eventCode,
+
+          name:
+            req.body.name,
+
+          startDate:
+            req.body.startDate,
+
+          endDate:
+            req.body.endDate,
+
+          price:
+            req.body.price,
+
+          ticketCount:
+            req.body.ticketCount,
+
+          description:
+            req.body.description ??
+            "",
+
+          ticketsPerSlot:
+            req.body.ticketsPerSlot,
+
+          imageUrl:
+            req.body.imageUrl ??
+            null,
+
+
+          // ==============================================
+          // ESTADO DEL EVENTO
+          // ==============================================
+
+          status:
+            req.body.status !==
+              undefined
+              ? Boolean(
+                req.body.status
+              )
+              : true,
+
+
+          // ==============================================
+          // ACCESO
+          // ==============================================
+
+          accessType:
+            req.body.accessType ??
+            "public",
+
+
+          autoEnrollAnchor:
+            req.body.autoEnrollAnchor ===
+              "now"
+              ? "now"
+              : "event_start",
+
+
+          qrEnabled:
+            req.body.qrEnabled !==
+              undefined
+              ? Boolean(
+                req.body.qrEnabled
+              )
+              : false,
+
+
+          // ==============================================
+          // CONFIGURACIÓN DE RIFA
+          // ==============================================
+
+          raffleMode,
+
+
+          /*
+           * Se crea como NOT_STARTED.
+           *
+           * generateRaffleBlockForEvent()
+           * lo cambiará a ACTIVE al generar
+           * correctamente el primer bloque.
+           */
+          raffleStatus:
+            "NOT_STARTED",
+
+
+          /*
+           * Valor informativo / compatibilidad.
+           *
+           * Primer bloque del nuevo esquema:
+           * 76 × 52 = 3952.
+           */
+          raffleBlockSize,
+
+
+          /*
+           * Antes de generar el primer bloque:
+           * 0.
+           *
+           * Después:
+           * 3952.
+           */
+          raffleCurrentCapacity:
+            0,
+
+
+          /*
+           * Capacidad total del nuevo pool.
+           */
+          raffleMaxSuggested,
+
+
+          /*
+           * FALSE:
+           *
+           * Permite que el sistema genere
+           * automáticamente el siguiente bloque
+           * cuando una compra necesita atravesar
+           * el límite del bloque actual.
+           *
+           * Ejemplo:
+           *
+           * quedan 50
+           * compra 60
+           *
+           * → usa 50
+           * → genera siguiente bloque
+           * → usa otros 10.
+           */
+          raffleManualExpansion:
+            false,
+
+
+          /*
+           * LEGACY:
+           *
+           * false hasta ejecutar
+           * generateRaffleNumbers().
+           *
+           * POOL:
+           *
+           * no utilizamos este boolean para
+           * controlar la existencia del pool.
+           *
+           * Usamos raffleStatus y
+           * raffleCurrentCapacity.
+           */
+          ticketsGenerated:
+            false,
+
+
+          /*
+           * Solamente el sistema POOL
+           * asigna automáticamente tickets
+           * después de validar el pago.
+           */
+          autoTicketAssignment:
+            raffleMode ===
+            "INCREMENTAL_POOL",
+        },
+        {
+          transaction,
+        }
+      );
+
+
+    // ==================================================
+    // 4. GENERAR PRIMER BLOQUE
+    // ==================================================
+
+    let initialBlock =
+      null;
+
+
+    if (
+      raffleMode ===
+      "INCREMENTAL_POOL"
+    ) {
+
+      /*
+       * MUY IMPORTANTE:
+       *
+       * La cantidad NO se pasa aquí.
+       *
+       * raffleNumber.controller determina
+       * automáticamente:
+       *
+       * blockNumber = 1
+       * rounds      = 76
+       * blockSize   = 3952
+       */
+      initialBlock =
+        await generateRaffleBlockForEvent(
+          created.id,
+          transaction
+        );
     }
 
-    // Devuelve el evento creado
-    return res.json(created);
-  } catch (err) {
-    console.error("createEvent:", err);
-    return res.status(500).json({ message: "Error al crear evento" });
+
+    // ==================================================
+    // 5. COMMIT
+    // ==================================================
+
+    await transaction.commit();
+
+
+    // ==================================================
+    // 6. RECARGAR EVENTO
+    // ==================================================
+    //
+    // POOL ahora debería tener:
+    //
+    // raffleStatus          ACTIVE
+    // raffleCurrentCapacity 3952
+    //
+    // ==================================================
+
+    const finalEvent =
+      await Event.findByPk(
+        created.id
+      );
+
+
+    // ==================================================
+    // 7. AUTO-ENROLAMIENTO
+    // ==================================================
+
+    if (
+      shouldAutoEnroll(
+        finalEvent
+      )
+    ) {
+
+      setImmediate(
+        async () => {
+
+          try {
+
+            await autoEnrollSubscribersForEvent(
+              finalEvent.id
+            );
+
+          } catch (error) {
+
+            console.error(
+              `Error en auto-enrolamiento del evento ${finalEvent.id}:`,
+              error
+            );
+          }
+        }
+      );
+    }
+
+
+    // ==================================================
+    // 8. RESPUESTA
+    // ==================================================
+
+    return res
+      .status(201)
+      .json({
+
+        message:
+          raffleMode ===
+            "INCREMENTAL_POOL"
+
+            ? "Evento creado y primer bloque de tickets generado correctamente."
+
+            : "Evento creado correctamente con el sistema convencional.",
+
+
+        event:
+          finalEvent,
+
+
+        initialBlock:
+          initialBlock
+
+            ? {
+
+              blockNumber:
+                initialBlock
+                  .blockNumber,
+
+              rounds:
+                initialBlock
+                  .rounds,
+
+              blockSize:
+                initialBlock
+                  .blockSize,
+
+              generatedCount:
+                initialBlock
+                  .generatedCount,
+
+              previousCapacity:
+                initialBlock
+                  .previousCapacity,
+
+              currentCapacity:
+                initialBlock
+                  .currentCapacity,
+
+              maxCapacity:
+                initialBlock
+                  .maxCapacity,
+
+              startSequence:
+                initialBlock
+                  .startSequence,
+
+              endSequence:
+                initialBlock
+                  .endSequence,
+
+              firstNumber:
+                initialBlock
+                  .firstNumber,
+
+              lastNumber:
+                initialBlock
+                  .lastNumber,
+            }
+
+            : null,
+      });
+
+  } catch (error) {
+
+    // ==================================================
+    // ROLLBACK
+    // ==================================================
+
+    if (
+      !transaction.finished
+    ) {
+
+      await transaction.rollback();
+    }
+
+
+    console.error(
+      "Error al crear el evento:",
+      error
+    );
+
+
+    return res
+      .status(500)
+      .json({
+
+        error:
+          "Error al crear el evento",
+
+        details:
+          error.message,
+      });
   }
 };
 
