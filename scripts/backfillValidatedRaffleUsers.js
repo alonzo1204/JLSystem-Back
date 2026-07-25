@@ -26,28 +26,38 @@ const {
 //
 // ======================================================
 
+// ======================================================
+// CONFIGURACIÓN DEL POOL
+// ======================================================
+//
+// Debe coincidir con raffleNumber.controller.js
+//
+// Primer bloque:
+// 76 ciclos × 52 = 3952 tickets
+//
+// Expansiones:
+// dinámicas en ciclos completos de 52
+//
+// Máximo:
+// 192 ciclos × 52 = 9984 tickets
+//
+// ======================================================
+
 const MAX_PREFIXES = 52;
 
-const RAFFLE_BLOCK_ROUNDS = [
-    76,
-    38,
-    24,
-    18,
-    14,
-    10,
-    6,
-    4,
-    2,
-];
+const INITIAL_POOL_ROUNDS = 76;
+
+const INITIAL_POOL_SIZE =
+    INITIAL_POOL_ROUNDS *
+    MAX_PREFIXES; // 3952
+
+
+const RAFFLE_MAX_ROUNDS = 192;
+
 
 const RAFFLE_MAX_CAPACITY =
-    RAFFLE_BLOCK_ROUNDS.reduce(
-        (total, rounds) =>
-            total +
-            rounds * MAX_PREFIXES,
-        0
-    );
-
+    RAFFLE_MAX_ROUNDS *
+    MAX_PREFIXES; // 9984
 
 // ======================================================
 // READLINE
