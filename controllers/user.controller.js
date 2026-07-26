@@ -1,12 +1,154 @@
+const { Op } = require("sequelize");
+
 const User = require("../models/user");
 const Event = require("../models/event");
 const RaffleNumber = require("../models/RaffleNumber");
+const Client = require("../models/client");
+const Subscription = require("../models/subscription");
+
 
 const {
   sendEntryQrEmail,
   sendRaffleTicketsEmail,
 } = require("../utils/emailHelper");
 
+
+const ENABLE_SUBSCRIPTION_BONUS = false;
+
+// ======================================================
+// OBTENER SNAPSHOT DE SUSCRIPCIÓN VIGENTE
+// ======================================================
+
+async function getSubscriptionSnapshotByDni(
+  dni,
+  checkedAt,
+  transaction = null
+) {
+
+  if (!dni) {
+    return null;
+  }
+
+  const normalizedDni =
+    String(dni).trim();
+
+
+  // ==================================================
+  // 1. BUSCAR CLIENTE
+  // ==================================================
+
+  const client =
+    await Client.findOne({
+      where: {
+        dni: normalizedDni,
+      },
+
+      attributes: [
+        "id",
+        "dni",
+      ],
+
+      transaction,
+    });
+
+
+  if (!client) {
+    return null;
+  }
+
+
+  // ==================================================
+  // 2. BUSCAR SUSCRIPCIÓN VIGENTE EN ESE INSTANTE
+  // ==================================================
+  //
+  // Seguimos la misma lógica que ya utilizas:
+  //
+  // active
+  // canceled_grace
+  //
+  // + fecha dentro del rango.
+  //
+  // ==================================================
+
+  const subscription =
+    await Subscription.findOne({
+
+      where: {
+
+        clientId:
+          client.id,
+
+        status: {
+          [Op.in]: [
+            "active",
+            "canceled_grace",
+          ],
+        },
+
+        startAt: {
+          [Op.lte]:
+            checkedAt,
+        },
+
+        endAt: {
+          [Op.gte]:
+            checkedAt,
+        },
+
+      },
+
+      order: [
+        [
+          "endAt",
+          "DESC",
+        ],
+        [
+          "createdAt",
+          "DESC",
+        ],
+      ],
+
+      transaction,
+    });
+
+
+  if (!subscription) {
+    return null;
+  }
+
+
+  // ==================================================
+  // 3. SNAPSHOT HISTÓRICO
+  // ==================================================
+
+  return {
+
+    id:
+      subscription.id,
+
+    clientId:
+      subscription.clientId,
+
+    planId:
+      subscription.planId,
+
+    status:
+      subscription.status,
+
+    startAt:
+      subscription.startAt,
+
+    endAt:
+      subscription.endAt,
+
+    autoRenew:
+      subscription.autoRenew,
+
+    paymentValidated:
+      subscription.paymentValidated,
+
+  };
+}
 
 // ======================================================
 // CREAR USUARIO / TRANSACCIÓN
@@ -31,6 +173,11 @@ const {
 
 exports.create = async (req, res) => {
   try {
+
+    // Momento real que tomaremos como inicio
+    // de la transacción.
+    const purchaseCreatedAt =
+      new Date();
 
     const {
       eventId,
@@ -326,13 +473,18 @@ exports.create = async (req, res) => {
             "ticketsBought",
             {
               where: {
+
                 eventId,
+
+                // Los bonus NO consumen
+                // cupos comerciales vendidos.
+                isSubscriptionBonus:
+                  false,
               },
             }
           )
         ) || 0
       );
-
 
     if (
       ticketsBought > 0 &&
@@ -396,6 +548,25 @@ exports.create = async (req, res) => {
         generateCode();
     }
 
+    // ==================================================
+    // 6. DETECTAR SUSCRIPCIÓN AL MOMENTO DE LA COMPRA
+    // ==================================================
+
+    const subscriptionCheckedAt =
+      purchaseCreatedAt;
+
+
+    const subscriptionSnapshot =
+      await getSubscriptionSnapshotByDni(
+        dni,
+        subscriptionCheckedAt
+      );
+
+
+    const hadActiveSubscriptionAtPurchase =
+      !!subscriptionSnapshot;
+
+
 
     // ==================================================
     // 6. CREAR TRANSACCIÓN / USER
@@ -418,6 +589,7 @@ exports.create = async (req, res) => {
 
     const user =
       await User.create({
+
         ...req.body,
 
         amountPaid:
@@ -428,8 +600,45 @@ exports.create = async (req, res) => {
         ticketsBought,
 
         hasPaid,
-      });
 
+        // Siempre entra pendiente de validación
+        status:
+          false,
+
+        validationStatus:
+          "PENDING",
+
+        // ==============================================
+        // PROTEGER CAMPOS INTERNOS
+        // ==============================================
+
+        isSubscriptionBonus:
+          false,
+
+        subscriptionBonusOfUserId:
+          null,
+
+        isFromSubscription:
+          false,
+
+        subIdSnapshot:
+          null,
+
+        // ==============================================
+        // SNAPSHOT DE SUSCRIPCIÓN
+        // ==============================================
+
+        hadActiveSubscriptionAtPurchase,
+
+        subscriptionIdAtPurchase:
+          subscriptionSnapshot?.id ??
+          null,
+
+        subscriptionCheckedAt,
+
+        subscriptionSnapshot,
+
+      });
 
     // ==================================================
     // 7. RESPUESTA
@@ -621,6 +830,36 @@ exports.findOne =
 //
 // ======================================================
 
+// ======================================================
+// ACTUALIZAR / VALIDAR TRANSACCIÓN
+// ======================================================
+//
+// FLUJO:
+//
+// 1. Detecta transición:
+//      status false -> true
+//
+// 2. Actualiza la compra original.
+//
+// 3. Si es INCREMENTAL_POOL:
+//      asigna tickets de la compra original.
+//
+// 4. Si la compra tenía suscripción vigente
+//    CUANDO FUE REGISTRADA:
+//      crea bonus por la misma cantidad.
+//
+// 5. Si es INCREMENTAL_POOL:
+//      asigna tickets al bonus.
+//
+// 6. COMMIT.
+//
+// 7. Envía correo con TODOS los tickets:
+//      originales + bonus.
+//
+// ======================================================
+
+
+
 exports.update =
   async (req, res) => {
 
@@ -636,6 +875,10 @@ exports.update =
 
     try {
 
+      // ==================================================
+      // 0. VALIDAR ID
+      // ==================================================
+
       const userId =
         Number(
           req.params.id
@@ -643,9 +886,7 @@ exports.update =
 
 
       if (
-        !Number.isInteger(
-          userId
-        ) ||
+        !Number.isInteger(userId) ||
         userId <= 0
       ) {
 
@@ -700,13 +941,44 @@ exports.update =
 
 
       // ==================================================
-      // 3. NORMALIZAR STATUS DEL REQUEST
+      // 3. NORMALIZAR PAYLOAD
       // ==================================================
 
       const updatePayload = {
         ...req.body,
       };
 
+
+      /*
+       * Estos campos son controlados exclusivamente
+       * por backend.
+       *
+       * No permitimos que Angular/Postman los modifique
+       * desde este endpoint.
+       */
+
+      delete updatePayload.id;
+
+      delete updatePayload.hadActiveSubscriptionAtPurchase;
+
+      delete updatePayload.subscriptionIdAtPurchase;
+
+      delete updatePayload.subscriptionCheckedAt;
+
+      delete updatePayload.subscriptionSnapshot;
+
+      delete updatePayload.isSubscriptionBonus;
+
+      delete updatePayload.subscriptionBonusOfUserId;
+
+      delete updatePayload.isFromSubscription;
+
+      delete updatePayload.subIdSnapshot;
+
+
+      // ==================================================
+      // 3.1 NORMALIZAR STATUS
+      // ==================================================
 
       const hasStatusField =
         Object.prototype
@@ -730,14 +1002,32 @@ exports.update =
 
 
       // ==================================================
-      // 4. DETECTAR TRANSICIÓN REAL
+      // 4. DETECTAR VALIDACIÓN REAL
       // ==================================================
 
       const wantsValidation =
         hasStatusField &&
-        updatePayload.status ===
-        true;
+        updatePayload.status === true;
 
+      const wantsUnvalidation =
+        hasStatusField &&
+        updatePayload.status === false;
+
+
+      if (
+        wasValidated &&
+        wantsUnvalidation
+      ) {
+
+        await transaction.rollback();
+
+        return res
+          .status(409)
+          .json({
+            error:
+              "No se puede desvalidar directamente una compra que ya tiene tickets asignados. Utiliza el flujo de eliminación/reversión.",
+          });
+      }
 
       const isValidationTransition =
         !wasValidated &&
@@ -784,7 +1074,7 @@ exports.update =
 
 
       // ==================================================
-      // 6. ACTUALIZAR USER
+      // 6. ACTUALIZAR COMPRA ORIGINAL
       // ==================================================
 
       await user.update(
@@ -796,141 +1086,110 @@ exports.update =
 
 
       // ==================================================
-      // 7. ASIGNACIÓN DE TICKETS
+      // VARIABLES DE RESULTADO
       // ==================================================
 
       let raffleAssignment =
         null;
 
 
-      if (
-        isValidationTransition &&
-        event.raffleMode ===
-        "INCREMENTAL_POOL" &&
-        event.autoTicketAssignment !==
-        false
-      ) {
-
-        const quantity =
-          Number(
-            user.ticketsBought ||
-            0
-          );
+      let subscriptionBonus =
+        null;
 
 
-        // ================================================
-        // HAY TICKETS PARA ASIGNAR
-        // ================================================
+      let subscriptionBonusAssignment =
+        null;
 
-        if (
-          Number.isInteger(
-            quantity
-          ) &&
-          quantity > 0
-        ) {
+
+      // ==================================================
+      // HELPER INTERNO:
+      // ASIGNAR TICKETS A USER EN POOL
+      // ==================================================
+
+      const assignTicketsIfNecessary =
+        async (
+          targetUser,
+          quantity
+        ) => {
+
+          if (
+            event.raffleMode !==
+            "INCREMENTAL_POOL" ||
+            event.autoTicketAssignment ===
+            false
+          ) {
+
+            return null;
+          }
+
+
+          if (
+            !Number.isInteger(quantity) ||
+            quantity <= 0
+          ) {
+
+            return {
+
+              skipped:
+                true,
+
+              reason:
+                "NO_TICKETS_TO_ASSIGN",
+
+              assignedCount:
+                0,
+
+              tickets:
+                [],
+            };
+          }
+
 
           // ==============================================
-          // VERIFICAR SI YA TIENE TICKETS
+          // VERIFICAR SI YA TIENE NÚMEROS
           // ==============================================
 
-          const alreadyAssigned =
-            await RaffleNumber.count({
+          const existingTickets =
+            await RaffleNumber.findAll({
+
               where: {
 
                 eventId:
-                  user.eventId,
+                  targetUser.eventId,
 
                 userId:
-                  user.id,
+                  targetUser.id,
 
                 status:
                   "ASSIGNED",
               },
+
+              attributes: [
+                "number",
+                "sequence",
+                "assignmentId",
+              ],
+
+              order: [
+                [
+                  "sequence",
+                  "ASC",
+                ],
+              ],
 
               transaction,
             });
 
 
           // ==============================================
-          // TODAVÍA NO TIENE
+          // YA TIENE ASIGNACIÓN
           // ==============================================
 
           if (
-            alreadyAssigned ===
-            0
+            existingTickets.length > 0
           ) {
 
-            /*
-             * Require diferido.
-             *
-             * raffleNumber.controller.js importa User,
-             * así evitamos dependencia circular.
-             */
-
-            const {
-              assignAvailableTicketsToUser,
-            } =
-              require(
-                "./raffleNumber.controller"
-              );
-
-
-            if (
-              typeof assignAvailableTicketsToUser !==
-              "function"
-            ) {
-
-              throw new Error(
-                "assignAvailableTicketsToUser no está disponible en raffleNumber.controller.js"
-              );
-            }
-
-
-            raffleAssignment =
-              await assignAvailableTicketsToUser(
-                user,
-                quantity,
-                transaction
-              );
-
-          } else {
-
-            // ============================================
-            // YA TIENE TICKETS
-            // ============================================
-
-            const existingTickets =
-              await RaffleNumber.findAll({
-                where: {
-
-                  eventId:
-                    user.eventId,
-
-                  userId:
-                    user.id,
-
-                  status:
-                    "ASSIGNED",
-                },
-
-                attributes: [
-                  "number",
-                  "sequence",
-                  "assignmentId",
-                ],
-
-                order: [
-                  [
-                    "sequence",
-                    "ASC",
-                  ],
-                ],
-
-                transaction,
-              });
-
-
-            raffleAssignment = {
+            return {
 
               skipped:
                 true,
@@ -954,37 +1213,403 @@ exports.update =
             };
           }
 
-        } else {
 
           // ==============================================
-          // VALIDADO PERO SIN TICKETS A ASIGNAR
+          // ASIGNAR DESDE POOL
           // ==============================================
 
-          raffleAssignment = {
+          const {
+            assignAvailableTicketsToUser,
+          } =
+            require(
+              "./raffleNumber.controller"
+            );
 
-            skipped:
-              true,
 
-            reason:
-              "NO_TICKETS_TO_ASSIGN",
+          if (
+            typeof assignAvailableTicketsToUser !==
+            "function"
+          ) {
 
-            assignedCount:
-              0,
+            throw new Error(
+              "assignAvailableTicketsToUser no está disponible en raffleNumber.controller.js"
+            );
+          }
 
-            tickets:
-              [],
-          };
+
+          return await assignAvailableTicketsToUser(
+            targetUser,
+            quantity,
+            transaction
+          );
+        };
+
+
+      // ==================================================
+      // 7. ASIGNACIÓN DE TICKETS DE COMPRA ORIGINAL
+      // ==================================================
+
+      if (
+        isValidationTransition &&
+        event.raffleMode ===
+        "INCREMENTAL_POOL" &&
+        event.autoTicketAssignment !==
+        false
+      ) {
+
+        const quantity =
+          Number(
+            user.ticketsBought ||
+            0
+          );
+
+
+        raffleAssignment =
+          await assignTicketsIfNecessary(
+            user,
+            quantity
+          );
+      }
+
+
+      // ==================================================
+      // 8. BONUS POR SUSCRIPCIÓN
+      // ==================================================
+      //
+      // IMPORTANTE:
+      //
+      // AQUÍ NO SE CONSULTA LA TABLA Subscription.
+      //
+      // La decisión ya quedó congelada cuando
+      // se registró la compra mediante:
+      //
+      // hadActiveSubscriptionAtPurchase
+      //
+      // ==================================================
+
+      const qualifiesForSubscriptionBonus =
+        ENABLE_SUBSCRIPTION_BONUS === true &&
+
+        isValidationTransition &&
+
+        user.hadActiveSubscriptionAtPurchase === true &&
+
+        user.isSubscriptionBonus !== true &&
+
+        user.isFromSubscription !== true;
+
+
+      if (
+        qualifiesForSubscriptionBonus
+      ) {
+
+        const bonusQuantity =
+          Number(
+            user.ticketsBought ||
+            0
+          );
+
+
+        // ================================================
+        // SOLO GENERAR SI EXISTEN TICKETS
+        // ================================================
+
+        if (
+          Number.isInteger(
+            bonusQuantity
+          ) &&
+          bonusQuantity > 0
+        ) {
+
+          // ==============================================
+          // 8.1 VERIFICAR SI EL BONUS YA EXISTE
+          // ==============================================
+
+          let existingBonus =
+            await User.findOne({
+
+              where: {
+                subscriptionBonusOfUserId:
+                  user.id,
+              },
+
+              transaction,
+
+              lock:
+                transaction.LOCK.UPDATE,
+            });
+
+
+          // ==============================================
+          // 8.2 CREAR BONUS
+          // ==============================================
+
+          if (
+            !existingBonus
+          ) {
+
+            subscriptionBonus =
+              await User.create(
+                {
+
+                  // ======================================
+                  // DATOS PERSONALES
+                  // ======================================
+
+                  firstName:
+                    user.firstName,
+
+                  lastName:
+                    user.lastName,
+
+                  email:
+                    user.email,
+
+                  dni:
+                    user.dni,
+
+                  phone:
+                    user.phone,
+
+                  location:
+                    user.location,
+
+
+                  // ======================================
+                  // EVENTO
+                  // ======================================
+
+                  eventId:
+                    user.eventId,
+
+
+                  // ======================================
+                  // MISMO CÓDIGO DEL PARTICIPANTE
+                  // ======================================
+
+                  code:
+                    user.code,
+
+
+                  // ======================================
+                  // NO EXISTE UN SEGUNDO PAGO
+                  // ======================================
+
+                  amountPaid:
+                    0,
+
+                  partialAmountPaid:
+                    0,
+
+                  paymentImage:
+                    null,
+
+
+                  // ======================================
+                  // YA ESTÁ VALIDADO AUTOMÁTICAMENTE
+                  // ======================================
+
+                  hasPaid:
+                    true,
+
+                  status:
+                    true,
+
+
+                  // ======================================
+                  // MISMA CANTIDAD DE TICKETS
+                  // ======================================
+
+                  ticketsBought:
+                    bonusQuantity,
+
+
+                  // ======================================
+                  // IDENTIFICACIÓN DEL BONUS
+                  // ======================================
+
+                  isSubscriptionBonus:
+                    true,
+
+                  subscriptionBonusOfUserId:
+                    user.id,
+
+
+                  // ======================================
+                  // COPIAMOS SNAPSHOT HISTÓRICO
+                  // ======================================
+
+                  hadActiveSubscriptionAtPurchase:
+                    true,
+
+                  subscriptionIdAtPurchase:
+                    user.subscriptionIdAtPurchase,
+
+                  subscriptionCheckedAt:
+                    user.subscriptionCheckedAt,
+
+                  subscriptionSnapshot:
+                    user.subscriptionSnapshot,
+
+
+                  // ======================================
+                  // NO USAR CAMPOS DEL AUTO-ENROLL ANTIGUO
+                  // ======================================
+
+                  isFromSubscription:
+                    false,
+
+                  subIdSnapshot:
+                    null,
+
+
+                  // ======================================
+                  // QR
+                  // ======================================
+
+                  imgQr:
+                    "",
+
+                  statusQr:
+                    false,
+
+
+                  // ======================================
+                  // OCR
+                  // ======================================
+
+                  ocrStatus:
+                    "SKIPPED",
+
+                  validationStatus:
+                    "VALIDATED",
+
+                  paymentNotificationId:
+                    null,
+
+                  ocrTransaction:
+                    null,
+
+                  ocrError:
+                    null,
+
+                  ocrAttempts:
+                    0,
+
+                  matchScore:
+                    null,
+
+                  ocrStartedAt:
+                    null,
+
+                  ocrFinishedAt:
+                    null,
+
+                  matchedAt:
+                    new Date(),
+
+
+                  // ======================================
+                  // AUDITORÍA
+                  // ======================================
+
+                  autoNote:
+                    (
+                      `BONUS SUSCRIPCIÓN. ` +
+                      `Compra origen #${user.id}. ` +
+                      `Tickets originales: ${bonusQuantity}. ` +
+                      `Bonus: ${bonusQuantity}. ` +
+                      `Suscripción al momento de compra: ` +
+                      `#${user.subscriptionIdAtPurchase || "N/A"}.`
+                    ),
+                },
+                {
+                  transaction,
+                }
+              );
+
+          } else {
+
+            // ============================================
+            // YA EXISTÍA
+            // ============================================
+
+            subscriptionBonus =
+              existingBonus;
+          }
+
+
+          // ==============================================
+          // 8.3 ASIGNAR NÚMEROS AL BONUS
+          // ==============================================
+
+          if (
+            subscriptionBonus &&
+            event.raffleMode ===
+            "INCREMENTAL_POOL" &&
+            event.autoTicketAssignment !==
+            false
+          ) {
+
+            subscriptionBonusAssignment =
+              await assignTicketsIfNecessary(
+                subscriptionBonus,
+                Number(
+                  subscriptionBonus
+                    .ticketsBought ||
+                  0
+                )
+              );
+          }
         }
       }
 
 
       // ==================================================
-      // 8. COMMIT
+      // 9. PREPARAR NÚMEROS PARA EMAIL
+      // ==================================================
+
+      const originalTickets =
+        Array.isArray(
+          raffleAssignment?.tickets
+        )
+          ? raffleAssignment.tickets
+          : [];
+
+
+      const subscriptionTickets =
+        Array.isArray(
+          subscriptionBonusAssignment?.tickets
+        )
+          ? subscriptionBonusAssignment.tickets
+          : [];
+
+
+      /*
+       * Por seguridad eliminamos cualquier duplicado.
+       */
+
+      const allAssignedTickets =
+        [
+          ...new Set([
+            ...originalTickets,
+            ...subscriptionTickets,
+          ]),
+        ];
+
+
+      // ==================================================
+      // 10. COMMIT
       // ==================================================
       //
-      // MUY IMPORTANTE:
+      // Hasta aquí:
       //
-      // El correo NO se envía antes de esto.
+      // - compra validada;
+      // - tickets originales asignados;
+      // - bonus creado;
+      // - tickets bonus asignados.
+      //
+      // TODO O NADA.
       //
       // ==================================================
 
@@ -996,7 +1621,19 @@ exports.update =
 
 
       // ==================================================
-      // 9. ENVÍO DE EMAIL DE TICKETS
+      // 11. ENVÍO DE EMAIL
+      // ==================================================
+      //
+      // IMPORTANTE:
+      //
+      // Se ejecuta DESPUÉS del commit.
+      //
+      // Si Gmail falla:
+      //
+      // - status sigue true;
+      // - tickets permanecen asignados;
+      // - bonus permanece creado.
+      //
       // ==================================================
 
       let raffleEmail = {
@@ -1015,23 +1652,11 @@ exports.update =
       };
 
 
-      /*
-       * Solamente enviamos correo cuando:
-       *
-       * - fue una nueva validación;
-       * - es POOL;
-       * - realmente se asignaron tickets;
-       * - NO fue un skip.
-       */
-
       if (
         isValidationTransition &&
         event.raffleMode ===
         "INCREMENTAL_POOL" &&
-        raffleAssignment &&
-        raffleAssignment.skipped ===
-        false &&
-        raffleAssignment.assignedCount >
+        allAssignedTickets.length >
         0
       ) {
 
@@ -1042,11 +1667,12 @@ exports.update =
         try {
 
           // ==============================================
-          // 9.1 TODOS LOS EMAILS DEL DNI EN EL EVENTO
+          // 11.1 TODOS LOS EMAILS DEL DNI EN EVENTO
           // ==============================================
 
           const emailRows =
             await User.findAll({
+
               where: {
 
                 eventId:
@@ -1066,18 +1692,20 @@ exports.update =
 
 
           // ==============================================
-          // 9.2 ELIMINAR DUPLICADOS
+          // 11.2 QUITAR DUPLICADOS
           // ==============================================
 
           const emails =
             [
               ...new Set(
                 emailRows
+
                   .map(
                     row =>
                       row.email
                         ?.trim()
                   )
+
                   .filter(Boolean)
               ),
             ];
@@ -1088,7 +1716,7 @@ exports.update =
 
 
           // ==============================================
-          // 9.3 SIN CORREOS
+          // 11.3 SIN EMAIL
           // ==============================================
 
           if (
@@ -1102,7 +1730,7 @@ exports.update =
           } else {
 
             // ============================================
-            // 9.4 DATOS DEL PARTICIPANTE
+            // 11.4 NOMBRE
             // ============================================
 
             const fullName =
@@ -1111,7 +1739,7 @@ exports.update =
 
 
             // ============================================
-            // 9.5 ENVIAR EMAIL
+            // 11.5 ENVIAR TODOS LOS NÚMEROS
             // ============================================
 
             const sent =
@@ -1128,8 +1756,7 @@ exports.update =
                   event.name,
 
                 tickets:
-                  raffleAssignment
-                    .tickets,
+                  allAssignedTickets,
               });
 
 
@@ -1137,25 +1764,18 @@ exports.update =
               sent === true;
 
 
-            if (!sent) {
+            if (
+              !sent
+            ) {
 
               raffleEmail.error =
                 "No se pudo enviar el correo con los números de rifa.";
             }
           }
 
-        } catch (emailError) {
-
-          /*
-           * NO lanzar error.
-           *
-           * La transacción ya está COMMIT.
-           *
-           * Si Gmail falla:
-           *
-           * status permanece true
-           * tickets permanecen ASSIGNED
-           */
+        } catch (
+        emailError
+        ) {
 
           console.error(
             "Error enviando correo de tickets:",
@@ -1170,7 +1790,7 @@ exports.update =
 
 
       // ==================================================
-      // 10. RESPUESTA
+      // 12. RESPUESTA
       // ==================================================
 
       const response = {
@@ -1183,12 +1803,90 @@ exports.update =
 
         raffleMode:
           event.raffleMode,
+
+
+        // ================================================
+        // BENEFICIO SUSCRIPCIÓN
+        // ================================================
+
+        subscriptionBenefit: {
+
+          /*
+           * Indica si esta compra TENÍA derecho
+           * desde el momento del registro.
+           */
+
+          eligibleAtPurchase:
+            user
+              .hadActiveSubscriptionAtPurchase ===
+            true,
+
+
+          /*
+           * Indica si en esta ejecución se encontró /
+           * generó un bonus.
+           */
+
+          applied:
+            !!subscriptionBonus,
+
+
+          subscriptionId:
+            user
+              .subscriptionIdAtPurchase ||
+            null,
+
+
+          sourceUserId:
+            subscriptionBonus
+              ? user.id
+              : null,
+
+
+          bonusUserId:
+            subscriptionBonus
+              ?.id ||
+            null,
+
+
+          originalTickets:
+            Number(
+              user.ticketsBought ||
+              0
+            ),
+
+
+          bonusTickets:
+            subscriptionBonus
+              ? Number(
+                subscriptionBonus
+                  .ticketsBought ||
+                0
+              )
+              : 0,
+
+
+          totalTickets:
+            Number(
+              user.ticketsBought ||
+              0
+            ) +
+            (
+              subscriptionBonus
+                ? Number(
+                  subscriptionBonus
+                    .ticketsBought ||
+                  0
+                )
+                : 0
+            ),
+        },
       };
 
 
-      // ================================================
-      // INFORMACIÓN POOL
-      // ================================================
+      // ==================================================
+      // 13. INFORMACIÓN POOL
+      // ==================================================
 
       if (
         isValidationTransition &&
@@ -1200,23 +1898,29 @@ exports.update =
           raffleAssignment;
 
 
+        response.subscriptionBonusAssignment =
+          subscriptionBonusAssignment;
+
+
         response.raffleEmail =
           raffleEmail;
       }
 
 
+      // ==================================================
+      // 14. RESPUESTA FINAL
+      // ==================================================
+
       return res.json(
         response
       );
 
-    } catch (err) {
+    } catch (
+    err
+    ) {
 
       // ==================================================
       // ROLLBACK
-      // ==================================================
-      //
-      // Solamente si todavía NO hubo commit.
-      //
       // ==================================================
 
       if (
@@ -1246,41 +1950,351 @@ exports.update =
         });
     }
   };
-
-
 // ======================================================
-// ELIMINAR USER
+// ELIMINAR USER / TRANSACCIÓN
+// ======================================================
+//
+// REGLAS:
+//
+// 1. Si se elimina una COMPRA NORMAL:
+//      - busca su bonus de suscripción;
+//      - libera los números de ambos;
+//      - elimina bonus;
+//      - elimina compra.
+//
+// 2. Si se elimina directamente un BONUS:
+//      - libera únicamente sus números;
+//      - elimina únicamente el bonus;
+//      - NO elimina la compra original.
+//
+// 3. Todo ocurre dentro de una transacción.
+//
 // ======================================================
 
 exports.remove =
   async (req, res) => {
 
+    const transaction =
+      await User
+        .sequelize
+        .transaction();
+
+
+    let transactionCommitted =
+      false;
+
+
     try {
 
-      const rows =
-        await User.destroy({
-          where: {
-            id:
-              req.params.id,
-          },
-        });
+      // ==================================================
+      // 1. VALIDAR ID
+      // ==================================================
+
+      const userId =
+        Number(
+          req.params.id
+        );
 
 
-      return rows
+      if (
+        !Number.isInteger(userId) ||
+        userId <= 0
+      ) {
 
-        ? res.json({
-          msg:
-            "Deleted",
-        })
+        await transaction.rollback();
 
-        : res
+
+        return res
+          .status(400)
+          .json({
+            error:
+              "ID de usuario inválido",
+          });
+      }
+
+
+      // ==================================================
+      // 2. OBTENER USER Y BLOQUEARLO
+      // ==================================================
+
+      const user =
+        await User.findByPk(
+          userId,
+          {
+            transaction,
+
+            lock:
+              transaction.LOCK.UPDATE,
+          }
+        );
+
+
+      if (!user) {
+
+        await transaction.rollback();
+
+
+        return res
           .status(404)
           .json({
             msg:
               "Not found",
           });
+      }
 
-    } catch (error) {
+
+      // ==================================================
+      // 3. DETERMINAR QUÉ USERS DEBEN ELIMINARSE
+      // ==================================================
+
+      const userIdsToDelete =
+        [
+          user.id,
+        ];
+
+
+      let subscriptionBonus =
+        null;
+
+
+      // ==================================================
+      // SI ES COMPRA ORIGINAL:
+      // BUSCAR BONUS GENERADO POR ESTA COMPRA
+      // ==================================================
+
+      if (
+        user.isSubscriptionBonus !==
+        true
+      ) {
+
+        subscriptionBonus =
+          await User.findOne({
+
+            where: {
+              subscriptionBonusOfUserId:
+                user.id,
+            },
+
+            transaction,
+
+            lock:
+              transaction.LOCK.UPDATE,
+          });
+
+
+        if (
+          subscriptionBonus
+        ) {
+
+          userIdsToDelete.push(
+            subscriptionBonus.id
+          );
+        }
+      }
+
+
+      // ==================================================
+      // 4. LIBERAR NÚMEROS DE RIFA
+      // ==================================================
+      //
+      // Cualquier número asignado a:
+      //
+      // - compra original
+      // - bonus
+      //
+      // vuelve al pool como AVAILABLE.
+      //
+      // ==================================================
+
+      const assignedNumbers =
+        await RaffleNumber.findAll({
+
+          where: {
+
+            userId: {
+              [Op.in]:
+                userIdsToDelete,
+            },
+
+            status:
+              "ASSIGNED",
+          },
+
+          transaction,
+
+          lock:
+            transaction.LOCK.UPDATE,
+        });
+
+
+      let releasedNumbers =
+        0;
+
+
+      if (
+        assignedNumbers.length >
+        0
+      ) {
+
+        const raffleIds =
+          assignedNumbers.map(
+            raffle =>
+              raffle.id
+          );
+
+
+        const [
+          affectedRows,
+        ] =
+          await RaffleNumber.update(
+            {
+              status:
+                "AVAILABLE",
+
+              userId:
+                null,
+
+              dni:
+                null,
+
+              name:
+                null,
+
+              email:
+                null,
+
+              code:
+                null,
+
+              ticketIndex:
+                null,
+
+              assignmentId:
+                null,
+
+              assignedAt:
+                null,
+
+              voidedAt:
+                null,
+
+              voidReason:
+                null,
+            },
+            {
+
+              where: {
+
+                id: {
+                  [Op.in]:
+                    raffleIds,
+                },
+              },
+
+              transaction,
+            }
+          );
+
+
+        releasedNumbers =
+          affectedRows;
+      }
+
+
+      // ==================================================
+      // 5. ELIMINAR BONUS PRIMERO
+      // ==================================================
+      //
+      // Si estamos eliminando una compra original,
+      // primero eliminamos el bonus relacionado.
+      //
+      // ==================================================
+
+      let bonusDeleted =
+        false;
+
+
+      if (
+        subscriptionBonus
+      ) {
+
+        await subscriptionBonus.destroy({
+          transaction,
+        });
+
+
+        bonusDeleted =
+          true;
+      }
+
+
+      // ==================================================
+      // 6. ELIMINAR USER SOLICITADO
+      // ==================================================
+
+      await user.destroy({
+        transaction,
+      });
+
+
+      // ==================================================
+      // 7. COMMIT
+      // ==================================================
+
+      await transaction.commit();
+
+
+      transactionCommitted =
+        true;
+
+
+      // ==================================================
+      // 8. RESPUESTA
+      // ==================================================
+
+      return res.json({
+
+        msg:
+          "Deleted",
+
+        deletedUserId:
+          userId,
+
+        deletedUserWasBonus:
+          user.isSubscriptionBonus ===
+          true,
+
+        subscriptionBonusDeleted:
+          bonusDeleted,
+
+        deletedBonusUserId:
+          subscriptionBonus?.id ??
+          null,
+
+        releasedRaffleNumbers:
+          releasedNumbers,
+
+        deletedUsers:
+          userIdsToDelete.length,
+
+      });
+
+    } catch (
+    error
+    ) {
+
+      // ==================================================
+      // ROLLBACK
+      // ==================================================
+
+      if (
+        !transactionCommitted &&
+        !transaction.finished
+      ) {
+
+        await transaction.rollback();
+      }
+
 
       console.error(
         "Error remove user:",
@@ -1300,8 +2314,6 @@ exports.remove =
         });
     }
   };
-
-
 // ======================================================
 // OBTENER CODE POR DNI
 // ======================================================
@@ -1671,3 +2683,5 @@ exports.sendQrAccessEmail =
         });
     }
   };
+
+

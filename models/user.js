@@ -133,6 +133,57 @@ const User = sequelize.define(
       allowNull: true,
     },
 
+    // ======================================
+    // Subscription Purchase Snapshot
+    // ======================================
+
+    // ¿Tenía una suscripción vigente EXACTAMENTE
+    // cuando se registró esta compra?
+    hadActiveSubscriptionAtPurchase: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
+
+    // ID histórico de la suscripción que tenía
+    // cuando realizó la compra.
+    subscriptionIdAtPurchase: {
+      type: DataTypes.BIGINT,
+      allowNull: true,
+    },
+
+    // Momento exacto en que se verificó la suscripción.
+    subscriptionCheckedAt: {
+      type: DataTypes.DATE,
+      allowNull: true,
+    },
+
+    // Snapshot histórico.
+    // Aunque luego cambie/cancele/elimine la suscripción,
+    // conservamos cómo estaba en ese momento.
+    subscriptionSnapshot: {
+      type: DataTypes.JSONB,
+      allowNull: true,
+    },
+
+    // Indica que esta fila NO es una compra,
+    // sino el bonus 1x adicional por suscripción.
+    isSubscriptionBonus: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
+
+    // Compra original que generó este bonus.
+    //
+    // Ej:
+    // compra #100
+    // bonus  #101 -> subscriptionBonusOfUserId = 100
+    subscriptionBonusOfUserId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+    },
+
   },
   {
     tableName: "Users",
@@ -142,10 +193,27 @@ const User = sequelize.define(
         fields: ["eventId", "dni"],
         unique: false,
       },
+
+      // Sistema anterior de auto-enrolamiento
       {
         name: "ux_users_eventId_subIdSnapshot",
         fields: ["eventId", "subIdSnapshot"],
         unique: true,
+      },
+
+      // Cada compra solo puede generar UN bonus
+      {
+        name: "ux_users_subscriptionBonusOfUserId",
+        fields: ["subscriptionBonusOfUserId"],
+        unique: true,
+      },
+
+      // Para consultar rápidamente qué compras
+      // utilizaron determinada suscripción
+      {
+        name: "ix_users_subscriptionIdAtPurchase",
+        fields: ["subscriptionIdAtPurchase"],
+        unique: false,
       },
     ],
   }
