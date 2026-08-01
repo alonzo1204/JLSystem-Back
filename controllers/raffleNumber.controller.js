@@ -17,6 +17,13 @@ const letters = "ABCDEFGHIJKLMNÑOPQRSTUVWXYZ";
 // 27 simples + 25 dobles = 52
 const MAX_PREFIXES = 52;
 
+// Cada expansión mínima tendrá 10 vueltas completas.
+const EXPANSION_ROUNDS = 15;
+
+// 10 vueltas × 52 prefijos = 520 tickets.
+const MIN_EXPANSION_SIZE =
+  EXPANSION_ROUNDS *
+  MAX_PREFIXES;
 /*
  * =====================================================
  * CONFIGURACIÓN DEL POOL INCREMENTAL
@@ -91,12 +98,18 @@ function calculateExpansion(
     );
   }
 
-
-  const rounds =
+  const requiredRounds =
     Math.ceil(
       required /
       MAX_PREFIXES
     );
+
+  const rounds =
+    Math.ceil(
+      requiredRounds /
+      EXPANSION_ROUNDS
+    ) *
+    EXPANSION_ROUNDS;
 
 
   const size =
@@ -552,7 +565,7 @@ async function generateRaffleBlockForEvent(
 
       requestedForExpansion =
         requiredTickets ||
-        MAX_PREFIXES;
+        MIN_EXPANSION_SIZE;
 
 
       if (
@@ -1122,114 +1135,21 @@ async function assignAvailableTicketsToUser(
       [];
 
     // ==================================================
-    // 9. CONSUMIR BLOQUES EN ORDEN
+    // 9. ASIGNAR ALEATORIAMENTE DESDE TODO EL POOL
     // ==================================================
 
     while (
       remaining > 0
     ) {
       // ================================================
-      // 9.1 BLOQUE MÁS ANTIGUO CON AVAILABLE
+      // 9.1 CONTAR TODOS LOS AVAILABLE DEL EVENTO
       // ================================================
 
-      const firstAvailableTicket =
-        await RaffleNumber.findOne({
-          where: {
-            eventId,
-
-            status:
-              "AVAILABLE",
-
-            userId:
-              null,
-          },
-
-          attributes: [
-            "id",
-            "blockNumber",
-          ],
-
-          order: [
-            [
-              "blockNumber",
-              "ASC",
-            ],
-
-            [
-              "sequence",
-              "ASC",
-            ],
-          ],
-
-          transaction,
-
-          lock:
-            transaction.LOCK.UPDATE,
-        });
-
-      // ================================================
-      // 9.2 NO HAY AVAILABLE
-      // ================================================
-
-      if (
-        !firstAvailableTicket
-      ) {
-        /*
-         * Ya no generamos un bloque fijo.
-         *
-         * Informamos exactamente cuántos
-         * tickets todavía necesitamos.
-         *
-         * Ejemplo:
-         *
-         * remaining = 300
-         *
-         * 300 / 52 = 5.76
-         *
-         * genera:
-         *
-         * 6 ciclos
-         * 312 tickets.
-         */
-
-        await generateRaffleBlockForEvent(
-          eventId,
-          transaction,
-          remaining
-        );
-
-        continue;
-      }
-
-      const currentBlockNumber =
-        Number(
-          firstAvailableTicket
-            .blockNumber
-        );
-
-      if (
-        !Number.isInteger(
-          currentBlockNumber
-        ) ||
-        currentBlockNumber <= 0
-      ) {
-        throw new Error(
-          "Se encontró un ticket AVAILABLE sin blockNumber válido."
-        );
-      }
-
-      // ================================================
-      // 9.3 AVAILABLE DEL BLOQUE ACTUAL
-      // ================================================
-
-      const availableInBlock =
+      const availableCount =
         await RaffleNumber.count({
           where: {
             eventId,
 
-            blockNumber:
-              currentBlockNumber,
-
             status:
               "AVAILABLE",
 
@@ -1240,33 +1160,43 @@ async function assignAvailableTicketsToUser(
           transaction,
         });
 
+
+      // ================================================
+      // 9.2 SI NO ALCANZAN, GENERAR UNA EXPANSIÓN
+      // ================================================
+
       if (
-        availableInBlock <= 0
+        availableCount <
+        remaining
       ) {
+        const missingTickets =
+          remaining -
+          availableCount;
+
+        /*
+         * Tu generateRaffleBlockForEvent ya redondea
+         * la expansión a grupos de 10 vueltas:
+         *
+         * 10 × 52 = 520 tickets.
+         */
+        await generateRaffleBlockForEvent(
+          eventId,
+          transaction,
+          missingTickets
+        );
+
         continue;
       }
 
-      // ================================================
-      // 9.4 CUÁNTOS NECESITAMOS DE ESTE BLOQUE
-      // ================================================
-
-      const take =
-        Math.min(
-          remaining,
-          availableInBlock
-        );
 
       // ================================================
-      // 9.5 RANDOM DENTRO DEL BLOQUE
+      // 9.3 SELECCIONAR DESDE TODO EL POOL
       // ================================================
 
-      const ticketsFromBlock =
+      const ticketsToAssign =
         await RaffleNumber.findAll({
           where: {
             eventId,
-
-            blockNumber:
-              currentBlockNumber,
 
             status:
               "AVAILABLE",
@@ -1275,36 +1205,60 @@ async function assignAvailableTicketsToUser(
               null,
           },
 
+          /*
+           * IMPORTANTE:
+           *
+           * Ya no filtramos por blockNumber.
+           * PostgreSQL seleccionará aleatoriamente
+           * desde todos los AVAILABLE del evento.
+           */
           order:
             RaffleNumber
               .sequelize
               .random(),
 
           limit:
-            take,
+            remaining,
 
           transaction,
 
           lock:
             transaction.LOCK.UPDATE,
+
+          /*
+           * Evita conflictos si se validan
+           * varios pagos simultáneamente.
+           */
+          skipLocked:
+            true,
         });
 
+
+      // ================================================
+      // 9.4 VALIDAR RESERVA
+      // ================================================
+
       if (
-        ticketsFromBlock.length !==
-        take
+        ticketsToAssign.length ===
+        0
       ) {
+        /*
+         * Puede ocurrir si otro proceso bloqueó
+         * temporalmente los tickets disponibles.
+         */
         throw new Error(
-          `No fue posible reservar tickets del bloque ${currentBlockNumber}. Solicitados: ${take}, obtenidos: ${ticketsFromBlock.length}.`
+          "No fue posible reservar tickets disponibles. Intente nuevamente."
         );
       }
 
+
       // ================================================
-      // 9.6 AVAILABLE -> ASSIGNED INMEDIATAMENTE
+      // 9.5 AVAILABLE -> ASSIGNED
       // ================================================
 
       for (
         const ticket of
-        ticketsFromBlock
+        ticketsToAssign
       ) {
         await ticket.update(
           {
@@ -1352,16 +1306,9 @@ async function assignAvailableTicketsToUser(
         );
 
         ticketIndex++;
+        remaining--;
       }
-
-      // ================================================
-      // 9.7 REDUCIR RESTANTE
-      // ================================================
-
-      remaining -=
-        ticketsFromBlock.length;
     }
-
     // ==================================================
     // 10. VERIFICACIÓN FINAL
     // ==================================================
