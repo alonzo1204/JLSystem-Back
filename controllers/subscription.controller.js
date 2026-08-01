@@ -775,6 +775,7 @@ exports.listClientsWithSubscriptions = async (req, res) => {
       include: [
         {
           model: Plan,
+          as: "plan",
           required: false,
           attributes: [
             "id",
@@ -791,6 +792,7 @@ exports.listClientsWithSubscriptions = async (req, res) => {
         },
         {
           model: Client,
+          as: "client",
           required: false,
           attributes: [
             "id",
@@ -866,6 +868,7 @@ exports.listClientsWithPendingSubscriptions = async (req, res) => {
       include: [
         {
           model: Plan,
+          as: "plan",
           required: true,
           attributes: [
             "id",
@@ -882,6 +885,7 @@ exports.listClientsWithPendingSubscriptions = async (req, res) => {
         },
         {
           model: Client,
+          as: "client",
           required: true,
           attributes: [
             "id",
@@ -1293,6 +1297,7 @@ exports.listCanceled = async (req, res) => {
       include: [
         {
           model: Plan,
+          as: "plan",
           required: false,
           attributes: [
             "id",
@@ -1309,6 +1314,7 @@ exports.listCanceled = async (req, res) => {
         },
         {
           model: Client,
+          as: "client",
           required: false,
           attributes: [
             "id",

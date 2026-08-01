@@ -5,7 +5,7 @@ const Event = require("../models/event");
 const RaffleNumber = require("../models/RaffleNumber");
 const Client = require("../models/client");
 const Subscription = require("../models/subscription");
-
+const Plan = require("../models/plan");
 
 const {
   sendEntryQrEmail,
@@ -859,6 +859,390 @@ exports.findOne =
 // ======================================================
 
 
+async function validateSubscriptionDuplicationBenefit({
+  subscriptionId,
+  eventId,
+  sourceUserId,
+  transaction,
+}) {
+  const normalizedSubscriptionId =
+    Number(subscriptionId);
+
+  const normalizedEventId =
+    Number(eventId);
+
+  const normalizedSourceUserId =
+    Number(sourceUserId);
+
+  if (
+    !Number.isInteger(
+      normalizedSubscriptionId
+    ) ||
+    normalizedSubscriptionId <= 0
+  ) {
+    return {
+      eligible: false,
+      reason: "INVALID_SUBSCRIPTION_ID",
+    };
+  }
+
+  /*
+   * Bloqueamos la suscripción.
+   *
+   * Así evitamos que dos validaciones simultáneas
+   * consuman el último comodín al mismo tiempo.
+   */
+  const subscription =
+    await Subscription.findByPk(
+      normalizedSubscriptionId,
+      {
+        include: [
+          {
+            model: Plan,
+            as: "plan",
+            required: true,
+          },
+        ],
+
+        transaction,
+
+        lock:
+          transaction.LOCK.UPDATE,
+      }
+    );
+
+  if (!subscription) {
+    return {
+      eligible: false,
+      reason: "SUBSCRIPTION_NOT_FOUND",
+    };
+  }
+
+  /*
+   * No volvemos a validar la vigencia por fecha actual
+   * como condición principal.
+   *
+   * El derecho quedó congelado en la compra mediante:
+   *
+   * hadActiveSubscriptionAtPurchase
+   * subscriptionIdAtPurchase
+   *
+   * Aquí validamos que sea la misma suscripción y
+   * controlamos sus consumos.
+   */
+
+  const storedLimit =
+    Number(
+      subscription.duplicationLimit ||
+      0
+    );
+
+  const planLimit =
+    Number(
+      subscription.plan
+        ?.intervalCount ||
+      0
+    );
+
+  const duplicationLimit =
+    storedLimit > 0
+      ? storedLimit
+      : planLimit;
+
+  if (
+    !Number.isInteger(
+      duplicationLimit
+    ) ||
+    duplicationLimit <= 0
+  ) {
+    return {
+      eligible: false,
+      reason: "INVALID_DUPLICATION_LIMIT",
+      subscription,
+    };
+  }
+
+  const duplicationLog =
+    normalizeDuplicationLog(
+      subscription.duplicationLog
+    );
+
+  const activeUsages =
+    getActiveDuplicationUsages(
+      duplicationLog
+    );
+
+  /*
+   * Fuente real:
+   * cantidad de entradas APPLIED en el log.
+   */
+  const duplicationUsed =
+    activeUsages.length;
+
+  /*
+   * No permitir más de una duplicidad
+   * en el mismo evento.
+   */
+  const eventAlreadyDuplicated =
+    activeUsages.find(
+      entry =>
+        Number(entry.eventId) ===
+        normalizedEventId
+    );
+
+  if (eventAlreadyDuplicated) {
+    return {
+      eligible: false,
+      reason:
+        "DUPLICATION_ALREADY_USED_IN_EVENT",
+
+      subscription,
+
+      existingUsage:
+        eventAlreadyDuplicated,
+
+      duplicationUsed,
+      duplicationLimit,
+
+      remaining:
+        Math.max(
+          duplicationLimit -
+          duplicationUsed,
+          0
+        ),
+    };
+  }
+
+  /*
+   * Evitar procesar dos veces la misma compra original.
+   */
+  const sourceUserAlreadyDuplicated =
+    activeUsages.find(
+      entry =>
+        Number(entry.originalUserId) ===
+        normalizedSourceUserId
+    );
+
+  if (sourceUserAlreadyDuplicated) {
+    return {
+      eligible: false,
+      reason:
+        "SOURCE_USER_ALREADY_DUPLICATED",
+
+      subscription,
+
+      existingUsage:
+        sourceUserAlreadyDuplicated,
+
+      duplicationUsed,
+      duplicationLimit,
+
+      remaining:
+        Math.max(
+          duplicationLimit -
+          duplicationUsed,
+          0
+        ),
+    };
+  }
+
+  if (
+    duplicationUsed >=
+    duplicationLimit
+  ) {
+    return {
+      eligible: false,
+      reason:
+        "DUPLICATION_LIMIT_REACHED",
+
+      subscription,
+
+      duplicationUsed,
+      duplicationLimit,
+
+      remaining: 0,
+    };
+  }
+
+  return {
+    eligible: true,
+    reason:
+      "DUPLICATION_AVAILABLE",
+
+    subscription,
+
+    duplicationLog,
+    activeUsages,
+
+    duplicationUsed,
+    duplicationLimit,
+
+    remaining:
+      duplicationLimit -
+      duplicationUsed,
+  };
+}
+
+async function registerSubscriptionDuplicationUsage({
+  subscription,
+  duplicationLog,
+  duplicationLimit,
+  event,
+  originalUser,
+  bonusUser,
+  bonusQuantity,
+  assignment,
+  transaction,
+}) {
+  const now =
+    new Date();
+
+  /*
+   * Número secuencial histórico.
+   *
+   * Si se revierte el uso 2, el siguiente seguirá siendo 3.
+   * No reciclamos números de uso.
+   */
+  const usageNumber =
+    duplicationLog.reduce(
+      (
+        highest,
+        entry
+      ) => {
+        const current =
+          Number(
+            entry.usageNumber ||
+            0
+          );
+
+        return Math.max(
+          highest,
+          current
+        );
+      },
+      0
+    ) + 1;
+
+  const assignedTickets =
+    Array.isArray(
+      assignment?.tickets
+    )
+      ? assignment.tickets
+      : [];
+
+  const newUsage = {
+    usageNumber,
+
+    eventId:
+      Number(event.id),
+
+    eventName:
+      event.name || null,
+
+    eventCode:
+      event.eventCode || null,
+
+    originalUserId:
+      Number(originalUser.id),
+
+    bonusUserId:
+      Number(bonusUser.id),
+
+    dni:
+      originalUser.dni || null,
+
+    ticketsDuplicated:
+      Number(bonusQuantity),
+
+    assignedTicketNumbers:
+      assignedTickets,
+
+    assignmentId:
+      assignment?.assignmentId ||
+      null,
+
+    status:
+      DUPLICATION_STATUS.APPLIED,
+
+    appliedAt:
+      now.toISOString(),
+
+    revertedAt:
+      null,
+
+    revertedReason:
+      null,
+  };
+
+  const updatedLog = [
+    ...duplicationLog,
+    newUsage,
+  ];
+
+  const activeUsages =
+    getActiveDuplicationUsages(
+      updatedLog
+    );
+
+  await subscription.update(
+    {
+      duplicationLimit,
+
+      duplicationUsed:
+        activeUsages.length,
+
+      duplicationLog:
+        updatedLog,
+
+      lastDuplicationAt:
+        now,
+    },
+    {
+      transaction,
+    }
+  );
+
+  return {
+    usage:
+      newUsage,
+
+    duplicationUsed:
+      activeUsages.length,
+
+    duplicationLimit,
+
+    remaining:
+      Math.max(
+        duplicationLimit -
+        activeUsages.length,
+        0
+      ),
+
+    exhausted:
+      activeUsages.length >=
+      duplicationLimit,
+  };
+}
+
+const DUPLICATION_STATUS = {
+  APPLIED: "APPLIED",
+  REVERTED: "REVERTED",
+};
+
+function normalizeDuplicationLog(value) {
+  return Array.isArray(value)
+    ? value
+    : [];
+}
+
+function getActiveDuplicationUsages(log) {
+  return normalizeDuplicationLog(log).filter(
+    entry =>
+      entry.status ===
+      DUPLICATION_STATUS.APPLIED
+  );
+}
+
 
 exports.update =
   async (req, res) => {
@@ -1100,6 +1484,12 @@ exports.update =
       let subscriptionBonusAssignment =
         null;
 
+      let subscriptionDuplicationValidation =
+        null;
+
+      let subscriptionDuplicationUsage =
+        null;
+
 
       // ==================================================
       // HELPER INTERNO:
@@ -1302,17 +1692,11 @@ exports.update =
       if (
         qualifiesForSubscriptionBonus
       ) {
-
         const bonusQuantity =
           Number(
             user.ticketsBought ||
             0
           );
-
-
-        // ================================================
-        // SOLO GENERAR SI EXISTEN TICKETS
-        // ================================================
 
         if (
           Number.isInteger(
@@ -1320,250 +1704,232 @@ exports.update =
           ) &&
           bonusQuantity > 0
         ) {
-
           // ==============================================
-          // 8.1 VERIFICAR SI EL BONUS YA EXISTE
+          // 8.1 VALIDAR COMODÍN DISPONIBLE
           // ==============================================
 
-          let existingBonus =
-            await User.findOne({
+          subscriptionDuplicationValidation =
+            await validateSubscriptionDuplicationBenefit({
+              subscriptionId:
+                user.subscriptionIdAtPurchase,
 
-              where: {
-                subscriptionBonusOfUserId:
-                  user.id,
-              },
+              eventId:
+                user.eventId,
+
+              sourceUserId:
+                user.id,
 
               transaction,
-
-              lock:
-                transaction.LOCK.UPDATE,
             });
 
-
           // ==============================================
-          // 8.2 CREAR BONUS
+          // 8.2 SOLO CONTINUAR SI ESTÁ APTO
           // ==============================================
 
           if (
-            !existingBonus
+            subscriptionDuplicationValidation
+              .eligible === true
           ) {
-
-            subscriptionBonus =
-              await User.create(
-                {
-
-                  // ======================================
-                  // DATOS PERSONALES
-                  // ======================================
-
-                  firstName:
-                    user.firstName,
-
-                  lastName:
-                    user.lastName,
-
-                  email:
-                    user.email,
-
-                  dni:
-                    user.dni,
-
-                  phone:
-                    user.phone,
-
-                  location:
-                    user.location,
-
-
-                  // ======================================
-                  // EVENTO
-                  // ======================================
-
-                  eventId:
-                    user.eventId,
-
-
-                  // ======================================
-                  // MISMO CÓDIGO DEL PARTICIPANTE
-                  // ======================================
-
-                  code:
-                    user.code,
-
-
-                  // ======================================
-                  // NO EXISTE UN SEGUNDO PAGO
-                  // ======================================
-
-                  amountPaid:
-                    0,
-
-                  partialAmountPaid:
-                    0,
-
-                  paymentImage:
-                    null,
-
-
-                  // ======================================
-                  // YA ESTÁ VALIDADO AUTOMÁTICAMENTE
-                  // ======================================
-
-                  hasPaid:
-                    true,
-
-                  status:
-                    true,
-
-
-                  // ======================================
-                  // MISMA CANTIDAD DE TICKETS
-                  // ======================================
-
-                  ticketsBought:
-                    bonusQuantity,
-
-
-                  // ======================================
-                  // IDENTIFICACIÓN DEL BONUS
-                  // ======================================
-
-                  isSubscriptionBonus:
-                    true,
-
+            let existingBonus =
+              await User.findOne({
+                where: {
                   subscriptionBonusOfUserId:
                     user.id,
-
-
-                  // ======================================
-                  // COPIAMOS SNAPSHOT HISTÓRICO
-                  // ======================================
-
-                  hadActiveSubscriptionAtPurchase:
-                    true,
-
-                  subscriptionIdAtPurchase:
-                    user.subscriptionIdAtPurchase,
-
-                  subscriptionCheckedAt:
-                    user.subscriptionCheckedAt,
-
-                  subscriptionSnapshot:
-                    user.subscriptionSnapshot,
-
-
-                  // ======================================
-                  // NO USAR CAMPOS DEL AUTO-ENROLL ANTIGUO
-                  // ======================================
-
-                  isFromSubscription:
-                    false,
-
-                  subIdSnapshot:
-                    null,
-
-
-                  // ======================================
-                  // QR
-                  // ======================================
-
-                  imgQr:
-                    "",
-
-                  statusQr:
-                    false,
-
-
-                  // ======================================
-                  // OCR
-                  // ======================================
-
-                  ocrStatus:
-                    "SKIPPED",
-
-                  validationStatus:
-                    "VALIDATED",
-
-                  paymentNotificationId:
-                    null,
-
-                  ocrTransaction:
-                    null,
-
-                  ocrError:
-                    null,
-
-                  ocrAttempts:
-                    0,
-
-                  matchScore:
-                    null,
-
-                  ocrStartedAt:
-                    null,
-
-                  ocrFinishedAt:
-                    null,
-
-                  matchedAt:
-                    new Date(),
-
-
-                  // ======================================
-                  // AUDITORÍA
-                  // ======================================
-
-                  autoNote:
-                    (
-                      `BONUS SUSCRIPCIÓN. ` +
-                      `Compra origen #${user.id}. ` +
-                      `Tickets originales: ${bonusQuantity}. ` +
-                      `Bonus: ${bonusQuantity}. ` +
-                      `Suscripción al momento de compra: ` +
-                      `#${user.subscriptionIdAtPurchase || "N/A"}.`
-                    ),
                 },
-                {
-                  transaction,
-                }
-              );
 
-          } else {
+                transaction,
 
-            // ============================================
-            // YA EXISTÍA
-            // ============================================
+                lock:
+                  transaction.LOCK.UPDATE,
+              });
 
-            subscriptionBonus =
-              existingBonus;
-          }
+            if (!existingBonus) {
+              subscriptionBonus =
+                await User.create(
+                  {
+                    firstName:
+                      user.firstName,
 
+                    lastName:
+                      user.lastName,
 
-          // ==============================================
-          // 8.3 ASIGNAR NÚMEROS AL BONUS
-          // ==============================================
+                    email:
+                      user.email,
 
-          if (
-            subscriptionBonus &&
-            event.raffleMode ===
-            "INCREMENTAL_POOL" &&
-            event.autoTicketAssignment !==
-            false
-          ) {
+                    dni:
+                      user.dni,
 
-            subscriptionBonusAssignment =
-              await assignTicketsIfNecessary(
-                subscriptionBonus,
-                Number(
-                  subscriptionBonus
-                    .ticketsBought ||
-                  0
-                )
-              );
+                    phone:
+                      user.phone,
+
+                    location:
+                      user.location,
+
+                    eventId:
+                      user.eventId,
+
+                    code:
+                      user.code,
+
+                    amountPaid:
+                      0,
+
+                    partialAmountPaid:
+                      0,
+
+                    paymentImage:
+                      null,
+
+                    hasPaid:
+                      true,
+
+                    status:
+                      true,
+
+                    ticketsBought:
+                      bonusQuantity,
+
+                    isSubscriptionBonus:
+                      true,
+
+                    subscriptionBonusOfUserId:
+                      user.id,
+
+                    hadActiveSubscriptionAtPurchase:
+                      true,
+
+                    subscriptionIdAtPurchase:
+                      user.subscriptionIdAtPurchase,
+
+                    subscriptionCheckedAt:
+                      user.subscriptionCheckedAt,
+
+                    subscriptionSnapshot:
+                      user.subscriptionSnapshot,
+
+                    isFromSubscription:
+                      false,
+
+                    subIdSnapshot:
+                      null,
+
+                    imgQr:
+                      "",
+
+                    statusQr:
+                      false,
+
+                    ocrStatus:
+                      "SKIPPED",
+
+                    validationStatus:
+                      "VALIDATED",
+
+                    paymentNotificationId:
+                      null,
+
+                    ocrTransaction:
+                      null,
+
+                    ocrError:
+                      null,
+
+                    ocrAttempts:
+                      0,
+
+                    matchScore:
+                      null,
+
+                    ocrStartedAt:
+                      null,
+
+                    ocrFinishedAt:
+                      null,
+
+                    matchedAt:
+                      new Date(),
+
+                    autoNote:
+                      (
+                        `BONUS SUSCRIPCIÓN. ` +
+                        `Uso ${subscriptionDuplicationValidation
+                          .duplicationUsed + 1
+                        } de ${subscriptionDuplicationValidation
+                          .duplicationLimit
+                        }. ` +
+                        `Evento #${event.id}. ` +
+                        `Compra origen #${user.id}. ` +
+                        `Tickets duplicados: ${bonusQuantity}. ` +
+                        `Suscripción #${user.subscriptionIdAtPurchase}.`
+                      ),
+                  },
+                  {
+                    transaction,
+                  }
+                );
+            } else {
+              subscriptionBonus =
+                existingBonus;
+            }
+
+            // ==============================================
+            // 8.3 ASIGNAR NÚMEROS AL BONUS
+            // ==============================================
+
+            if (
+              subscriptionBonus &&
+              event.raffleMode ===
+              "INCREMENTAL_POOL" &&
+              event.autoTicketAssignment !==
+              false
+            ) {
+              subscriptionBonusAssignment =
+                await assignTicketsIfNecessary(
+                  subscriptionBonus,
+                  Number(
+                    subscriptionBonus
+                      .ticketsBought ||
+                    0
+                  )
+                );
+            }
+
+            // ==============================================
+            // 8.4 REGISTRAR USO EN SUBSCRIPTION
+            // ==============================================
+
+            subscriptionDuplicationUsage =
+              await registerSubscriptionDuplicationUsage({
+                subscription:
+                  subscriptionDuplicationValidation
+                    .subscription,
+
+                duplicationLog:
+                  subscriptionDuplicationValidation
+                    .duplicationLog,
+
+                duplicationLimit:
+                  subscriptionDuplicationValidation
+                    .duplicationLimit,
+
+                event,
+
+                originalUser:
+                  user,
+
+                bonusUser:
+                  subscriptionBonus,
+
+                bonusQuantity,
+
+                assignment:
+                  subscriptionBonusAssignment,
+
+                transaction,
+              });
           }
         }
       }
-
 
       // ==================================================
       // 9. PREPARAR NÚMEROS PARA EMAIL

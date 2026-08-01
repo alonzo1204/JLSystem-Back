@@ -60,7 +60,7 @@ const INITIAL_POOL_SIZE =
 
 
 const RAFFLE_MAX_ROUNDS =
-  192;
+  250;
 
 
 const RAFFLE_MAX_CAPACITY =
