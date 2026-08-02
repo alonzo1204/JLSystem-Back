@@ -3944,7 +3944,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
     }
 
     /* =====================================================
-       2. CONSULTAR TICKETS
+       2. CONSULTAR TODOS LOS TICKETS
     ===================================================== */
 
     const where = {
@@ -3957,16 +3957,9 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
         .toUpperCase();
     }
 
-    /*
-     * No filtramos por estado porque necesitamos:
-     *
-     * ASSIGNED
-     * AVAILABLE
-     * VOID
-     * otros estados para auditoría
-     */
     const numbers = await RaffleNumber.findAll({
       where,
+
       attributes: [
         "id",
         "number",
@@ -3984,6 +3977,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
         "voidReason",
         "userId",
       ],
+
       raw: true,
     });
 
@@ -4012,20 +4006,18 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
 
       const date = new Date(value);
 
-      if (Number.isNaN(date.getTime())) {
-        return "";
-      }
-
-      return date;
+      return Number.isNaN(date.getTime())
+        ? ""
+        : date;
     };
 
     /*
      * Ejemplos:
      *
-     * A1   => prefix A, suffix 1
-     * Ñ20  => prefix Ñ, suffix 20
-     * AA5  => prefix AA, suffix 5
-     * 001  => sin prefijo, suffix 1
+     * A1   → prefijo A, sufijo 1
+     * Ñ20  → prefijo Ñ, sufijo 20
+     * AA5  → prefijo AA, sufijo 5
+     * 001  → sin prefijo, sufijo 1
      */
     const getNumberParts = (value) => {
       const original = normalizeText(value)
@@ -4055,58 +4047,92 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       };
     };
 
-    const comparePrefixes = (
-      prefixA,
-      prefixB
-    ) => {
-      const a = normalizeText(prefixA)
+    /*
+     * Convierte letras en un índice lógico.
+     *
+     * A, B, C... Z, Ñ, AA, AB...
+     *
+     * Esto evita depender completamente de localeCompare.
+     */
+    const alphabet = [
+      "A",
+      "B",
+      "C",
+      "D",
+      "E",
+      "F",
+      "G",
+      "H",
+      "I",
+      "J",
+      "K",
+      "L",
+      "M",
+      "N",
+      "O",
+      "P",
+      "Q",
+      "R",
+      "S",
+      "T",
+      "U",
+      "V",
+      "W",
+      "X",
+      "Y",
+      "Z",
+      "Ñ",
+    ];
+
+    const alphabetIndex = new Map(
+      alphabet.map((letter, index) => [
+        letter,
+        index + 1,
+      ])
+    );
+
+    const getPrefixOrder = (prefix) => {
+      const normalized = normalizeText(prefix)
         .toUpperCase();
 
-      const b = normalizeText(prefixB)
-        .toUpperCase();
-
-      if (a.length !== b.length) {
-        return a.length - b.length;
+      if (!normalized) {
+        return 0;
       }
 
-      return a.localeCompare(
-        b,
-        "es",
-        {
-          sensitivity: "base",
+      let result = 0;
+
+      for (const character of normalized) {
+        const position =
+          alphabetIndex.get(character);
+
+        /*
+         * Letras no reconocidas se mandan al final.
+         */
+        if (!position) {
+          return Number.MAX_SAFE_INTEGER;
         }
-      );
+
+        result =
+          result * alphabet.length +
+          position;
+      }
+
+      return result;
     };
 
-    const compareTicketNumbers = (
+    /*
+     * Orden exclusivo:
+     *
+     * A1, A2, A3...
+     * B1, B2, B3...
+     * ...
+     * Ñ1, Ñ2...
+     * AA1, AA2...
+     */
+    const compareByPrefixAndSuffix = (
       ticketA,
       ticketB
     ) => {
-      /*
-       * En INCREMENTAL_POOL la secuencia
-       * representa el orden real de creación.
-       */
-      if (
-        event.raffleMode ===
-        "INCREMENTAL_POOL"
-      ) {
-        const sequenceA = Number(
-          ticketA.sequence
-        );
-
-        const sequenceB = Number(
-          ticketB.sequence
-        );
-
-        if (
-          Number.isFinite(sequenceA) &&
-          Number.isFinite(sequenceB) &&
-          sequenceA !== sequenceB
-        ) {
-          return sequenceA - sequenceB;
-        }
-      }
-
       const partsA = getNumberParts(
         ticketA.number
       );
@@ -4117,39 +4143,106 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
 
       if (
         partsA.valid &&
+        !partsB.valid
+      ) {
+        return -1;
+      }
+
+      if (
+        !partsA.valid &&
         partsB.valid
       ) {
-        const prefixComparison =
-          comparePrefixes(
-            partsA.prefix,
-            partsB.prefix
-          );
+        return 1;
+      }
 
-        if (prefixComparison !== 0) {
-          return prefixComparison;
-        }
+      if (
+        !partsA.valid &&
+        !partsB.valid
+      ) {
+        return normalizeText(
+          ticketA.number
+        ).localeCompare(
+          normalizeText(
+            ticketB.number
+          ),
+          "es",
+          {
+            numeric: true,
+            sensitivity: "base",
+          }
+        );
+      }
 
+      const prefixOrderA =
+        getPrefixOrder(partsA.prefix);
+
+      const prefixOrderB =
+        getPrefixOrder(partsB.prefix);
+
+      if (
+        prefixOrderA !==
+        prefixOrderB
+      ) {
+        return (
+          prefixOrderA -
+          prefixOrderB
+        );
+      }
+
+      if (
+        partsA.suffix !==
+        partsB.suffix
+      ) {
         return (
           partsA.suffix -
           partsB.suffix
         );
       }
 
-      return normalizeText(
-        ticketA.number
-      ).localeCompare(
-        normalizeText(ticketB.number),
-        "es",
-        {
-          numeric: true,
-          sensitivity: "base",
-        }
+      return (
+        Number(ticketA.id || 0) -
+        Number(ticketB.id || 0)
       );
     };
 
-    const sortRaffleNumbers = (items) => {
+    /*
+     * Orden por secuencia real de creación.
+     */
+    const compareBySequence = (
+      ticketA,
+      ticketB
+    ) => {
+      const sequenceA = Number(
+        ticketA.sequence
+      );
+
+      const sequenceB = Number(
+        ticketB.sequence
+      );
+
+      if (
+        Number.isFinite(sequenceA) &&
+        Number.isFinite(sequenceB) &&
+        sequenceA !== sequenceB
+      ) {
+        return sequenceA - sequenceB;
+      }
+
+      return compareByPrefixAndSuffix(
+        ticketA,
+        ticketB
+      );
+    };
+
+    const sortByCreationOrder = (items) => {
       return [...items].sort(
-        compareTicketNumbers
+        compareBySequence
+      );
+    };
+
+    const sortByPrefixAndSuffix = (items) => {
+      return [...items].sort(
+        compareByPrefixAndSuffix
       );
     };
 
@@ -4161,41 +4254,26 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       }
 
       return [...items].sort(
-        (ticketA, ticketB) => {
-          const sequenceA = Number(
-            ticketA.sequence
-          );
-
-          const sequenceB = Number(
-            ticketB.sequence
-          );
-
-          if (
-            Number.isFinite(sequenceA) &&
-            Number.isFinite(sequenceB) &&
-            sequenceA !== sequenceB
-          ) {
-            return sequenceB - sequenceA;
-          }
-
-          return compareTicketNumbers(
+        (ticketA, ticketB) =>
+          compareBySequence(
             ticketB,
             ticketA
-          );
-        }
+          )
       )[0];
     };
 
+    /* =====================================================
+       ESTILOS DE EXCEL
+    ===================================================== */
+
     const styleWorksheet = (
       worksheet,
-      options = {}
-    ) => {
-      const {
+      {
         freezeRows = 1,
         autoFilter = true,
         headerRow = 1,
-      } = options;
-
+      } = {}
+    ) => {
       worksheet.views = [
         {
           state: "frozen",
@@ -4252,38 +4330,38 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
             vertical: "middle",
           };
 
-          if (
-            rowNumber > headerRow
-          ) {
-            row.eachCell((cell) => {
-              cell.border = {
-                top: {
-                  style: "thin",
-                  color: {
-                    argb: "FFD9E2F3",
-                  },
-                },
-                left: {
-                  style: "thin",
-                  color: {
-                    argb: "FFD9E2F3",
-                  },
-                },
-                bottom: {
-                  style: "thin",
-                  color: {
-                    argb: "FFD9E2F3",
-                  },
-                },
-                right: {
-                  style: "thin",
-                  color: {
-                    argb: "FFD9E2F3",
-                  },
-                },
-              };
-            });
+          if (rowNumber <= headerRow) {
+            return;
           }
+
+          row.eachCell((cell) => {
+            cell.border = {
+              top: {
+                style: "thin",
+                color: {
+                  argb: "FFD9E2F3",
+                },
+              },
+              left: {
+                style: "thin",
+                color: {
+                  argb: "FFD9E2F3",
+                },
+              },
+              bottom: {
+                style: "thin",
+                color: {
+                  argb: "FFD9E2F3",
+                },
+              },
+              right: {
+                style: "thin",
+                color: {
+                  argb: "FFD9E2F3",
+                },
+              },
+            };
+          });
         }
       );
     };
@@ -4449,11 +4527,11 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
     ];
 
     /* =====================================================
-       4. CLASIFICAR TICKETS
+       4. CLASIFICAR LOS TICKETS
     ===================================================== */
 
     const assignedTickets =
-      sortRaffleNumbers(
+      sortByCreationOrder(
         numbers.filter(
           (ticket) =>
             normalizeStatus(
@@ -4462,8 +4540,19 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
         )
       );
 
+    /*
+     * Lista específica para la segunda pestaña.
+     *
+     * Contiene todos los ASSIGNED y se ordena:
+     * A1, A2... B1, B2...
+     */
+    const assignedTicketsAlphabetical =
+      sortByPrefixAndSuffix(
+        assignedTickets
+      );
+
     const availableTickets =
-      sortRaffleNumbers(
+      sortByCreationOrder(
         numbers.filter(
           (ticket) =>
             normalizeStatus(
@@ -4473,7 +4562,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       );
 
     const voidTickets =
-      sortRaffleNumbers(
+      sortByCreationOrder(
         numbers.filter(
           (ticket) =>
             normalizeStatus(
@@ -4483,7 +4572,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       );
 
     const otherStatusTickets =
-      sortRaffleNumbers(
+      sortByCreationOrder(
         numbers.filter((ticket) => {
           const status =
             normalizeStatus(
@@ -4499,30 +4588,15 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       );
 
     const excludedTickets =
-      sortRaffleNumbers([
+      sortByCreationOrder([
         ...availableTickets,
         ...voidTickets,
         ...otherStatusTickets,
       ]);
 
     /* =====================================================
-       5. ANALIZAR LOOPS
+       5. ANÁLISIS DE LOOPS
     ===================================================== */
-
-    /*
-     * REGLA:
-     *
-     * Cada sufijo es un loop.
-     *
-     * Si el loop tiene 0 ASSIGNED:
-     *   No amplía el rango del sorteo.
-     *
-     * Si el loop tiene al menos 1 ASSIGNED:
-     *   Todo el loop queda habilitado dentro del rango.
-     *
-     * Sin embargo, solamente un ticket ASSIGNED
-     * puede ser declarado ganador.
-     */
 
     const parsedTickets =
       numbers.map((ticket) => {
@@ -4715,9 +4789,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       );
 
     const firstCreatedLoop =
-      createdLoops.length
-        ? createdLoops[0]
-        : null;
+      createdLoops[0] || null;
 
     const lastCreatedLoop =
       createdLoops.length
@@ -4727,9 +4799,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
         : null;
 
     const firstEnabledLoop =
-      enabledLoops.length
-        ? enabledLoops[0]
-        : null;
+      enabledLoops[0] || null;
 
     const lastEnabledLoop =
       enabledLoops.length
@@ -4786,68 +4856,87 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
 
         const row =
           worksheet.addRow({
-            id: ticket.id,
+            id:
+              ticket.id,
+
             number:
               normalizeText(
                 ticket.number
               ),
+
             prefix:
               parts.valid
                 ? parts.prefix ||
                 "SIN PREFIJO"
                 : "FORMATO INVÁLIDO",
+
             suffix:
               parts.valid
                 ? parts.suffix
                 : "",
+
             loopEnabled:
               loopEnabled
                 ? "SÍ"
                 : "NO",
+
             code:
               normalizeText(
                 ticket.code
               ),
+
             dni:
               normalizeText(
                 ticket.dni
               ),
+
             email:
               normalizeText(
                 ticket.email
               ),
+
             name:
               normalizeText(
                 ticket.name
               ),
+
             status:
               normalizeStatus(
                 ticket.status
               ),
+
             sequence:
               ticket.sequence ?? "",
+
             blockNumber:
               ticket.blockNumber ?? "",
+
             ticketIndex:
               ticket.ticketIndex ?? "",
+
             userId:
               ticket.userId ?? "",
+
             assignmentId:
               normalizeText(
                 ticket.assignmentId
               ),
+
             assignedAt:
               formatDate(
                 ticket.assignedAt
               ),
+
             voidedAt:
               formatDate(
                 ticket.voidedAt
               ),
+
             voidReason:
               normalizeText(
                 ticket.voidReason
               ),
+
             participa:
               canBeWinner
                 ? "SÍ"
@@ -5097,10 +5186,13 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
     workbook.properties = {
       title:
         `Reporte de tickets - ${event.name}`,
+
       subject:
         `Evento ${event.id}`,
+
       description:
-        "Reporte completo de tickets, loops, exclusiones y auditoría",
+        "Reporte completo de tickets, orden alfabético, loops y auditoría",
+
       company:
         "JLSystem",
     };
@@ -5185,7 +5277,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
           ).toUpperCase()}`
           : "Ninguno",
         code
-          ? "El análisis de loops es parcial porque se exportó un solo código. No utilizar este límite como límite global."
+          ? "El análisis es parcial porque se filtró por código."
           : "El reporte contempla todo el evento.",
       ],
       [
@@ -5202,22 +5294,22 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       [
         "Tickets asignados",
         totalAssigned,
-        "Únicos tickets que pueden ser ganadores.",
+        "Tickets con estado ASSIGNED.",
       ],
       [
         "Tickets disponibles",
         totalAvailable,
-        "No tienen propietario.",
+        "Tickets sin propietario.",
       ],
       [
         "Tickets anulados",
         totalVoid,
-        "No participan.",
+        "Tickets que no participan.",
       ],
       [
         "Otros estados",
         totalOtherStatus,
-        "Estados diferentes de ASSIGNED, AVAILABLE y VOID.",
+        "Estados diferentes de los estados principales.",
       ],
       [
         "Total excluidos como ganadores",
@@ -5245,24 +5337,24 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
         "Último loop creado",
         lastCreatedLoop?.suffix ??
         "N/A",
-        "Último sufijo generado, aunque podría no tener asignaciones.",
+        "Último sufijo generado.",
       ],
       [
         "Primer loop habilitado",
         firstEnabledLoop?.suffix ??
         "N/A",
-        "Primer sufijo con al menos un ASSIGNED.",
+        "Primer loop con al menos un ASSIGNED.",
       ],
       [
         "Último loop habilitado",
         lastEnabledLoop?.suffix ??
         "N/A",
-        "Límite máximo recomendado del sorteo.",
+        "Límite máximo recomendado.",
       ],
       [
         "Loops creados",
         createdLoops.length,
-        "Cantidad total de sufijos encontrados.",
+        "Cantidad total de loops.",
       ],
       [
         "Loops habilitados",
@@ -5272,23 +5364,23 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       [
         "Loops completamente asignados",
         fullyAssignedLoops.length,
-        "Todos los tickets del loop están ASSIGNED.",
+        "Todos sus tickets están asignados.",
       ],
       [
         "Loops parcialmente asignados",
         partiallyAssignedLoops.length,
-        "Tienen ASSIGNED y también tickets no asignados o anulados.",
+        "Tienen tickets asignados y no asignados.",
       ],
       [
         "Loops sin asignaciones",
         unassignedLoops.length,
-        "No amplían el rango del sorteo.",
+        "No amplían el rango.",
       ],
       [
         "Último ticket creado",
         lastCreatedTicket?.number ||
         "N/A",
-        "Último ticket según sequence.",
+        "Último según sequence.",
       ],
       [
         "Último prefijo creado",
@@ -5296,13 +5388,13 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
           ? lastCreatedParts.prefix ||
           "SIN PREFIJO"
           : "N/A",
-        "Prefijo del último ticket creado.",
+        "Prefijo del último creado.",
       ],
       [
         "Último sufijo creado",
         lastCreatedParts?.suffix ??
         "N/A",
-        "Sufijo del último ticket creado.",
+        "Sufijo del último creado.",
       ],
       [
         "Último ticket asignado",
@@ -5316,33 +5408,28 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
           ? lastAssignedParts.prefix ||
           "SIN PREFIJO"
           : "N/A",
-        "Prefijo del último ticket asignado.",
+        "Prefijo del último asignado.",
       ],
       [
         "Último sufijo asignado",
         lastAssignedParts?.suffix ??
         "N/A",
-        "Sufijo del último ticket asignado.",
-      ],
-      [
-        "Tickets dentro de loops habilitados",
-        ticketsInsideEnabledLoops.length,
-        "Todos los estados dentro de loops con al menos un ASSIGNED.",
+        "Sufijo del último asignado.",
       ],
       [
         "Asignados dentro de loops habilitados",
         assignedInsideEnabledLoops.length,
-        "Tickets que pueden ser ganadores.",
+        "Tickets que pueden ganar.",
       ],
       [
         "Disponibles dentro de loops habilitados",
         availableInsideEnabledLoops.length,
-        "Si uno sale, no tiene dueño y debe repetirse el sorteo.",
+        "Si sale uno, debe repetirse el sorteo.",
       ],
       [
         "Anulados dentro de loops habilitados",
         voidInsideEnabledLoops.length,
-        "Si uno sale, no puede ganar.",
+        "No pueden ganar.",
       ],
       ["", "", ""],
       [
@@ -5353,7 +5440,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       [
         "Códigos de compra únicos",
         uniqueCodes.size,
-        "Códigos diferentes con tickets ASSIGNED.",
+        "Códigos diferentes.",
       ],
       [
         "Números asignados únicos",
@@ -5364,12 +5451,12 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       [
         "Números duplicados",
         duplicatedNumbers.length,
-        "Debe ser 0.",
+        "Debe ser cero.",
       ],
       [
         "Números con formato inválido",
         invalidNumberFormatTickets.length,
-        "No pudieron separarse en prefijo y sufijo.",
+        "No se separaron en prefijo y sufijo.",
       ],
       [
         "Asignados sin DNI",
@@ -5474,22 +5561,12 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
             wrapText: true,
           };
         });
-      }
-    );
-
-    summaryInformation.forEach(
-      (item, index) => {
-        const rowNumber =
-          index + 3;
 
         if (
           item[0] ===
           "Fecha de generación"
         ) {
-          summarySheet.getCell(
-            rowNumber,
-            2
-          ).numFmt =
+          row.getCell(2).numFmt =
             "dd/mm/yyyy hh:mm:ss";
         }
 
@@ -5499,10 +5576,8 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
             "% disponible",
           ].includes(item[0])
         ) {
-          summarySheet.getCell(
-            rowNumber,
-            2
-          ).numFmt = "0.00%";
+          row.getCell(2).numFmt =
+            "0.00%";
         }
       }
     );
@@ -5521,42 +5596,40 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
         "Asignados con datos críticos faltantes",
       ]);
 
-    summarySheet.eachRow(
-      (row) => {
-        const concept =
-          normalizeText(
-            row.getCell(1).value
-          );
+    summarySheet.eachRow((row) => {
+      const concept =
+        normalizeText(
+          row.getCell(1).value
+        );
 
-        const value =
-          Number(
-            row.getCell(2).value ||
-            0
-          );
+      const value =
+        Number(
+          row.getCell(2).value ||
+          0
+        );
 
-        if (
-          warningConcepts.has(
-            concept
-          ) &&
-          value > 0
-        ) {
-          row.getCell(2).fill = {
-            type: "pattern",
-            pattern: "solid",
-            fgColor: {
-              argb: "FFFFC7CE",
-            },
-          };
+      if (
+        warningConcepts.has(
+          concept
+        ) &&
+        value > 0
+      ) {
+        row.getCell(2).fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: {
+            argb: "FFFFC7CE",
+          },
+        };
 
-          row.getCell(2).font = {
-            bold: true,
-            color: {
-              argb: "FF9C0006",
-            },
-          };
-        }
+        row.getCell(2).font = {
+          bold: true,
+          color: {
+            argb: "FF9C0006",
+          },
+        };
       }
-    );
+    });
 
     summarySheet.views = [
       {
@@ -5566,7 +5639,215 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
     ];
 
     /* =====================================================
-       HOJA 2: CONFIGURACIÓN DEL SORTEO
+       HOJA 2: TICKETS ASIGNADOS A-Z
+    ===================================================== */
+
+    const assignedAlphabeticalSheet =
+      workbook.addWorksheet(
+        "Tickets Asignados A-Z"
+      );
+
+    assignedAlphabeticalSheet.columns = [
+      {
+        header: "Orden",
+        key: "order",
+        width: 12,
+      },
+      {
+        header: "Número",
+        key: "number",
+        width: 16,
+      },
+      {
+        header: "Prefijo",
+        key: "prefix",
+        width: 14,
+      },
+      {
+        header: "Sufijo",
+        key: "suffix",
+        width: 14,
+      },
+      {
+        header: "DNI",
+        key: "dni",
+        width: 16,
+      },
+      {
+        header: "Nombre",
+        key: "name",
+        width: 35,
+      },
+      {
+        header: "Email",
+        key: "email",
+        width: 35,
+      },
+      {
+        header: "Código",
+        key: "code",
+        width: 18,
+      },
+      {
+        header: "Usuario ID",
+        key: "userId",
+        width: 14,
+      },
+      {
+        header: "Assignment ID",
+        key: "assignmentId",
+        width: 38,
+      },
+      {
+        header: "Estado",
+        key: "status",
+        width: 16,
+      },
+      {
+        header: "Fecha asignación",
+        key: "assignedAt",
+        width: 22,
+      },
+      {
+        header: "Loop habilitado",
+        key: "loopEnabled",
+        width: 18,
+      },
+      {
+        header: "Puede ser ganador",
+        key: "canWin",
+        width: 20,
+      },
+    ];
+
+    assignedTicketsAlphabetical.forEach(
+      (ticket, index) => {
+        const parts =
+          getNumberParts(
+            ticket.number
+          );
+
+        const loopEnabled =
+          parts.valid &&
+          enabledSuffixSet.has(
+            parts.suffix
+          );
+
+        const row =
+          assignedAlphabeticalSheet.addRow({
+            order:
+              index + 1,
+
+            number:
+              normalizeText(
+                ticket.number
+              ),
+
+            prefix:
+              parts.valid
+                ? parts.prefix ||
+                "SIN PREFIJO"
+                : "FORMATO INVÁLIDO",
+
+            suffix:
+              parts.valid
+                ? parts.suffix
+                : "",
+
+            dni:
+              normalizeText(
+                ticket.dni
+              ),
+
+            name:
+              normalizeText(
+                ticket.name
+              ),
+
+            email:
+              normalizeText(
+                ticket.email
+              ),
+
+            code:
+              normalizeText(
+                ticket.code
+              ),
+
+            userId:
+              ticket.userId ?? "",
+
+            assignmentId:
+              normalizeText(
+                ticket.assignmentId
+              ),
+
+            status:
+              normalizeStatus(
+                ticket.status
+              ),
+
+            assignedAt:
+              formatDate(
+                ticket.assignedAt
+              ),
+
+            loopEnabled:
+              loopEnabled
+                ? "SÍ"
+                : "NO",
+
+            canWin:
+              "SÍ",
+          });
+
+        styleStatusCell(
+          row.getCell("status"),
+          ticket.status
+        );
+
+        row.getCell(
+          "loopEnabled"
+        ).font = {
+          bold: true,
+          color: {
+            argb:
+              loopEnabled
+                ? "FF006100"
+                : "FF9C0006",
+          },
+        };
+
+        row.getCell("canWin").font = {
+          bold: true,
+          color: {
+            argb: "FF006100",
+          },
+        };
+
+        row.getCell("canWin").fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: {
+            argb: "FFC6EFCE",
+          },
+        };
+
+        if (ticket.assignedAt) {
+          row.getCell(
+            "assignedAt"
+          ).numFmt =
+            "dd/mm/yyyy hh:mm:ss";
+        }
+      }
+    );
+
+    styleWorksheet(
+      assignedAlphabeticalSheet
+    );
+
+    /* =====================================================
+       HOJA 3: CONFIGURACIÓN DEL SORTEO
     ===================================================== */
 
     const drawConfigSheet =
@@ -5592,14 +5873,14 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       },
     ];
 
-    const drawConfiguration = [
+    [
       {
         parameter:
           "Regla de habilitación",
         value:
           "Mínimo 1 ASSIGNED",
         description:
-          "Un loop completo se incluye cuando contiene al menos un ticket ASSIGNED.",
+          "Un loop se habilita si tiene al menos un ticket ASSIGNED.",
       },
       {
         parameter:
@@ -5608,7 +5889,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
           firstEnabledLoop?.suffix ??
           "N/A",
         description:
-          "Primer sufijo con al menos un ticket asignado.",
+          "Primer sufijo con tickets asignados.",
       },
       {
         parameter:
@@ -5617,7 +5898,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
           lastEnabledLoop?.suffix ??
           "N/A",
         description:
-          "Límite máximo recomendado del sorteo.",
+          "Límite máximo recomendado.",
       },
       {
         parameter:
@@ -5626,7 +5907,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
           lastCreatedLoop?.suffix ??
           "N/A",
         description:
-          "Puede ser mayor al límite operativo si los últimos loops no tienen asignaciones.",
+          "Último loop generado.",
       },
       {
         parameter:
@@ -5635,28 +5916,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
           lastCreatedTicket?.number ||
           "N/A",
         description:
-          "Último número creado según sequence.",
-      },
-      {
-        parameter:
-          "Último prefijo creado",
-        value:
-          lastCreatedParts
-            ? lastCreatedParts
-              .prefix ||
-            "SIN PREFIJO"
-            : "N/A",
-        description:
-          "Prefijo del último ticket creado.",
-      },
-      {
-        parameter:
-          "Último sufijo creado",
-        value:
-          lastCreatedParts?.suffix ??
-          "N/A",
-        description:
-          "Sufijo del último ticket creado.",
+          "Último número según sequence.",
       },
       {
         parameter:
@@ -5665,36 +5925,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
           lastAssignedTicket?.number ||
           "N/A",
         description:
-          "Último número ASSIGNED según sequence.",
-      },
-      {
-        parameter:
-          "Último prefijo asignado",
-        value:
-          lastAssignedParts
-            ? lastAssignedParts
-              .prefix ||
-            "SIN PREFIJO"
-            : "N/A",
-        description:
-          "Prefijo del último ticket asignado.",
-      },
-      {
-        parameter:
-          "Último sufijo asignado",
-        value:
-          lastAssignedParts?.suffix ??
-          "N/A",
-        description:
-          "Sufijo del último ticket asignado.",
-      },
-      {
-        parameter:
-          "Loops habilitados",
-        value:
-          enabledLoops.length,
-        description:
-          "Loops con uno o más ASSIGNED.",
+          "Último ASSIGNED según sequence.",
       },
       {
         parameter:
@@ -5702,7 +5933,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
         value:
           assignedInsideEnabledLoops.length,
         description:
-          "Solo tickets ASSIGNED.",
+          "Solo registros ASSIGNED.",
       },
       {
         parameter:
@@ -5710,7 +5941,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
         value:
           availableInsideEnabledLoops.length,
         description:
-          "Si uno sale, debe repetirse el sorteo.",
+          "Si sale uno, debe repetirse.",
       },
       {
         parameter:
@@ -5718,24 +5949,18 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
         value:
           voidInsideEnabledLoops.length,
         description:
-          "Si uno sale, debe repetirse el sorteo.",
+          "No pueden ganar.",
       },
-    ];
-
-    drawConfiguration.forEach(
-      (item) => {
-        drawConfigSheet.addRow(
-          item
-        );
-      }
-    );
+    ].forEach((item) => {
+      drawConfigSheet.addRow(item);
+    });
 
     styleWorksheet(
       drawConfigSheet
     );
 
     /* =====================================================
-       HOJA 3: ANÁLISIS DE LOOPS
+       HOJA 4: ANÁLISIS DE LOOPS
     ===================================================== */
 
     const loopSheet =
@@ -5826,28 +6051,23 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       },
     ];
 
-    for (
-      const loop of
-      createdLoops
-    ) {
+    for (const loop of createdLoops) {
       const prefixes = [
         ...loop.prefixes,
       ].sort((prefixA, prefixB) => {
         const a =
-          prefixA ===
-            "SIN PREFIJO"
+          prefixA === "SIN PREFIJO"
             ? ""
             : prefixA;
 
         const b =
-          prefixB ===
-            "SIN PREFIJO"
+          prefixB === "SIN PREFIJO"
             ? ""
             : prefixB;
 
-        return comparePrefixes(
-          a,
-          b
+        return (
+          getPrefixOrder(a) -
+          getPrefixOrder(b)
         );
       });
 
@@ -5855,7 +6075,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
         "SIN ASIGNACIONES";
 
       let observation =
-        "No tiene tickets ASSIGNED y no debe ampliar el rango.";
+        "No tiene ASSIGNED y no amplía el rango.";
 
       if (
         loop.total > 0 &&
@@ -5866,7 +6086,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
           "COMPLETAMENTE ASIGNADO";
 
         observation =
-          "Todos los tickets del loop están ASSIGNED.";
+          "Todos los tickets están ASSIGNED.";
       } else if (
         loop.assigned > 0
       ) {
@@ -5874,49 +6094,62 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
           "PARCIALMENTE ASIGNADO";
 
         observation =
-          "El loop queda habilitado. Los tickets AVAILABLE o VOID no pueden ganar.";
+          "Loop habilitado. Los AVAILABLE y VOID no pueden ganar.";
       }
 
       const row =
         loopSheet.addRow({
           suffix:
             loop.suffix,
+
           loopStatus,
+
           enabled:
             loop.assigned > 0
               ? "SÍ"
               : "NO",
+
           total:
             loop.total,
+
           assigned:
             loop.assigned,
+
           available:
             loop.available,
+
           void:
             loop.void,
+
           other:
             loop.other,
+
           assignedPercentage:
             loop.total > 0
               ? loop.assigned /
               loop.total
               : 0,
+
           prefixCount:
             prefixes.length,
+
           firstPrefix:
             prefixes[0] || "",
+
           lastPrefix:
             prefixes[
             prefixes.length - 1
             ] || "",
+
           prefixes:
             prefixes.join(", "),
+
           firstSequence:
-            loop.firstSequence ??
-            "",
+            loop.firstSequence ?? "",
+
           lastSequence:
-            loop.lastSequence ??
-            "",
+            loop.lastSequence ?? "",
+
           observation,
         });
 
@@ -5925,14 +6158,10 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       ).numFmt = "0.00%";
 
       const statusCell =
-        row.getCell(
-          "loopStatus"
-        );
+        row.getCell("loopStatus");
 
       const enabledCell =
-        row.getCell(
-          "enabled"
-        );
+        row.getCell("enabled");
 
       statusCell.font = {
         bold: true,
@@ -6015,7 +6244,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
     styleWorksheet(loopSheet);
 
     /* =====================================================
-       HOJA 4: VÁLIDOS PARA SORTEO
+       HOJA 5: VÁLIDOS PARA SORTEO
     ===================================================== */
 
     const assignedSheet =
@@ -6036,30 +6265,8 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       assignedSheet
     );
 
-    assignedSheet
-      .getColumn("participa")
-      .eachCell(
-        {
-          includeEmpty: false,
-        },
-        (
-          cell,
-          rowNumber
-        ) => {
-          if (rowNumber > 1) {
-            cell.fill = {
-              type: "pattern",
-              pattern: "solid",
-              fgColor: {
-                argb: "FFC6EFCE",
-              },
-            };
-          }
-        }
-      );
-
     /* =====================================================
-       HOJA 5: EXCLUIDOS DEL SORTEO
+       HOJA 6: EXCLUIDOS DEL SORTEO
     ===================================================== */
 
     const excludedSheet =
@@ -6079,10 +6286,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       },
     ];
 
-    for (
-      const ticket of
-      excludedTickets
-    ) {
+    for (const ticket of excludedTickets) {
       const status =
         normalizeStatus(
           ticket.status
@@ -6107,8 +6311,8 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       ) {
         exclusionReason =
           loopEnabled
-            ? "AVAILABLE dentro de un loop habilitado. Está dentro del rango, pero no tiene propietario; si sale, debe repetirse."
-            : "AVAILABLE dentro de un loop sin asignaciones. No amplía el rango.";
+            ? "AVAILABLE dentro de un loop habilitado. Si sale, debe repetirse."
+            : "AVAILABLE en un loop sin asignaciones.";
       } else if (
         status === "VOID"
       ) {
@@ -6116,73 +6320,92 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
           normalizeText(
             ticket.voidReason
           ) ||
-          "Ticket VOID. No puede ganar.";
+          "Ticket anulado.";
       }
 
       const row =
         excludedSheet.addRow({
           id:
             ticket.id,
+
           number:
             normalizeText(
               ticket.number
             ),
+
           prefix:
             parts.valid
               ? parts.prefix ||
               "SIN PREFIJO"
               : "FORMATO INVÁLIDO",
+
           suffix:
             parts.valid
               ? parts.suffix
               : "",
+
           loopEnabled:
             loopEnabled
               ? "SÍ"
               : "NO",
+
           code:
             normalizeText(
               ticket.code
             ),
+
           dni:
             normalizeText(
               ticket.dni
             ),
+
           email:
             normalizeText(
               ticket.email
             ),
+
           name:
             normalizeText(
               ticket.name
             ),
+
           status,
+
           sequence:
             ticket.sequence ?? "",
+
           blockNumber:
             ticket.blockNumber ?? "",
+
           ticketIndex:
             ticket.ticketIndex ?? "",
+
           userId:
             ticket.userId ?? "",
+
           assignmentId:
             normalizeText(
               ticket.assignmentId
             ),
+
           assignedAt:
             formatDate(
               ticket.assignedAt
             ),
+
           voidedAt:
             formatDate(
               ticket.voidedAt
             ),
+
           voidReason:
             normalizeText(
               ticket.voidReason
             ),
+
           participa:
             "NO",
+
           exclusionReason,
         });
 
@@ -6190,37 +6413,6 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
         row.getCell("status"),
         status
       );
-
-      row.getCell(
-        "loopEnabled"
-      ).font = {
-        bold: true,
-        color: {
-          argb:
-            loopEnabled
-              ? "FF006100"
-              : "FF9C0006",
-        },
-      };
-
-      row.getCell(
-        "participa"
-      ).font = {
-        bold: true,
-        color: {
-          argb: "FF9C0006",
-        },
-      };
-
-      row.getCell(
-        "participa"
-      ).fill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: {
-          argb: "FFFFC7CE",
-        },
-      };
 
       if (ticket.assignedAt) {
         row.getCell(
@@ -6242,7 +6434,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
     );
 
     /* =====================================================
-       HOJA 6: RESUMEN POR DNI
+       HOJA 7: RESUMEN POR DNI
     ===================================================== */
 
     const dniSummarySheet =
@@ -6267,78 +6459,36 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
         width: 45,
       },
       {
-        header:
-          "Cantidad de tickets",
-        key:
-          "quantity",
-        width:
-          22,
+        header: "Cantidad",
+        key: "quantity",
+        width: 18,
       },
       {
-        header:
-          "Cantidad de códigos",
-        key:
-          "codeQuantity",
-        width:
-          22,
+        header: "Códigos",
+        key: "codes",
+        width: 45,
       },
       {
-        header:
-          "Códigos de compra",
-        key:
-          "codes",
-        width:
-          45,
+        header: "Tickets",
+        key: "tickets",
+        width: 100,
       },
       {
-        header:
-          "Tickets válidos",
-        key:
-          "tickets",
-        width:
-          100,
+        header: "Primer ticket",
+        key: "firstTicket",
+        width: 18,
       },
       {
-        header:
-          "Primer ticket",
-        key:
-          "firstTicket",
-        width:
-          18,
-      },
-      {
-        header:
-          "Último ticket",
-        key:
-          "lastTicket",
-        width:
-          18,
-      },
-      {
-        header:
-          "Primer loop",
-        key:
-          "firstLoop",
-        width:
-          15,
-      },
-      {
-        header:
-          "Último loop",
-        key:
-          "lastLoop",
-        width:
-          15,
+        header: "Último ticket",
+        key: "lastTicket",
+        width: 18,
       },
     ];
 
     const dniMap =
       new Map();
 
-    for (
-      const ticket of
-      assignedTickets
-    ) {
+    for (const ticket of assignedTickets) {
       const dni =
         normalizeText(
           ticket.dni
@@ -6351,7 +6501,6 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
           emails: new Set(),
           codes: new Set(),
           tickets: [],
-          suffixes: [],
         });
       }
 
@@ -6395,99 +6544,67 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       }
 
       participant.tickets.push(
-        normalizeText(
-          ticket.number
-        )
+        ticket
       );
-
-      const parts =
-        getNumberParts(
-          ticket.number
-        );
-
-      if (parts.valid) {
-        participant.suffixes.push(
-          parts.suffix
-        );
-      }
     }
 
     const dniSummaries = [
       ...dniMap.values(),
     ].sort(
-      (
-        participantA,
-        participantB
-      ) => {
-        if (
-          participantB
-            .tickets.length !==
-          participantA
-            .tickets.length
-        ) {
-          return (
-            participantB
-              .tickets.length -
-            participantA
-              .tickets.length
-          );
-        }
-
-        return participantA
-          .dni
-          .localeCompare(
-            participantB.dni
-          );
-      }
+      (participantA, participantB) =>
+        participantB.tickets.length -
+        participantA.tickets.length
     );
 
     for (
       const participant of
       dniSummaries
     ) {
-      const suffixes = [
-        ...participant.suffixes,
-      ].sort(
-        (a, b) => a - b
-      );
+      const sortedTickets =
+        sortByPrefixAndSuffix(
+          participant.tickets
+        );
+
+      const ticketNumbers =
+        sortedTickets.map(
+          (ticket) =>
+            normalizeText(
+              ticket.number
+            )
+        );
 
       dniSummarySheet.addRow({
         dni:
           participant.dni,
+
         name:
           [
             ...participant.names,
           ].join(" / "),
+
         emails:
           [
             ...participant.emails,
           ].join(" / "),
+
         quantity:
-          participant.tickets
-            .length,
-        codeQuantity:
-          participant.codes.size,
+          ticketNumbers.length,
+
         codes:
           [
             ...participant.codes,
           ].join(", "),
+
         tickets:
-          participant.tickets
-            .join(", "),
+          ticketNumbers.join(", "),
+
         firstTicket:
-          participant.tickets[0] ||
-          "",
+          ticketNumbers[0] || "",
+
         lastTicket:
-          participant.tickets[
-          participant.tickets
-            .length - 1
+          ticketNumbers[
+          ticketNumbers.length - 1
           ] || "",
-        firstLoop:
-          suffixes[0] ?? "",
-        lastLoop:
-          suffixes[
-          suffixes.length - 1
-          ] ?? "",
       });
     }
 
@@ -6496,7 +6613,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
     );
 
     /* =====================================================
-       HOJA 7: RESUMEN POR CÓDIGO
+       HOJA 8: RESUMEN POR CÓDIGO
     ===================================================== */
 
     const codeSummarySheet =
@@ -6526,88 +6643,55 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
         width: 45,
       },
       {
-        header:
-          "Tickets asignados",
-        key:
-          "assignedQuantity",
-        width:
-          22,
+        header: "Cantidad",
+        key: "quantity",
+        width: 18,
       },
       {
-        header:
-          "Tickets válidos",
-        key:
-          "tickets",
-        width:
-          100,
+        header: "Tickets",
+        key: "tickets",
+        width: 100,
       },
       {
-        header:
-          "Primer loop",
-        key:
-          "firstLoop",
-        width:
-          15,
-      },
-      {
-        header:
-          "Último loop",
-        key:
-          "lastLoop",
-        width:
-          15,
-      },
-      {
-        header:
-          "Assignment IDs",
-        key:
-          "assignmentIds",
-        width:
-          60,
+        header: "Assignment IDs",
+        key: "assignmentIds",
+        width: 60,
       },
     ];
 
     const codeMap =
       new Map();
 
-    for (
-      const ticket of
-      assignedTickets
-    ) {
+    for (const ticket of assignedTickets) {
       const ticketCode =
         normalizeText(
           ticket.code
         ).toUpperCase() ||
         "SIN_CODIGO";
 
-      if (
-        !codeMap.has(
-          ticketCode
-        )
-      ) {
-        codeMap.set(
-          ticketCode,
-          {
-            code:
-              ticketCode,
-            dnis:
-              new Set(),
-            names:
-              new Set(),
-            emails:
-              new Set(),
-            assignmentIds:
-              new Set(),
-            tickets: [],
-            suffixes: [],
-          }
-        );
+      if (!codeMap.has(ticketCode)) {
+        codeMap.set(ticketCode, {
+          code:
+            ticketCode,
+
+          dnis:
+            new Set(),
+
+          names:
+            new Set(),
+
+          emails:
+            new Set(),
+
+          assignmentIds:
+            new Set(),
+
+          tickets: [],
+        });
       }
 
       const group =
-        codeMap.get(
-          ticketCode
-        );
+        codeMap.get(ticketCode);
 
       if (
         normalizeText(
@@ -6658,81 +6742,56 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       }
 
       group.tickets.push(
-        normalizeText(
-          ticket.number
-        )
+        ticket
       );
-
-      const parts =
-        getNumberParts(
-          ticket.number
-        );
-
-      if (parts.valid) {
-        group.suffixes.push(
-          parts.suffix
-        );
-      }
     }
 
     const codeSummaries = [
       ...codeMap.values(),
     ].sort(
-      (groupA, groupB) => {
-        if (
-          groupB.tickets.length !==
-          groupA.tickets.length
-        ) {
-          return (
-            groupB.tickets.length -
-            groupA.tickets.length
-          );
-        }
-
-        return groupA.code
-          .localeCompare(
-            groupB.code
-          );
-      }
+      (groupA, groupB) =>
+        groupB.tickets.length -
+        groupA.tickets.length
     );
 
-    for (
-      const group of
-      codeSummaries
-    ) {
-      const suffixes = [
-        ...group.suffixes,
-      ].sort(
-        (a, b) => a - b
-      );
+    for (const group of codeSummaries) {
+      const sortedTickets =
+        sortByPrefixAndSuffix(
+          group.tickets
+        );
 
       codeSummarySheet.addRow({
         code:
           group.code,
+
         dnis:
           [
             ...group.dnis,
           ].join(", "),
+
         names:
           [
             ...group.names,
           ].join(" / "),
+
         emails:
           [
             ...group.emails,
           ].join(" / "),
-        assignedQuantity:
-          group.tickets.length,
+
+        quantity:
+          sortedTickets.length,
+
         tickets:
-          group.tickets.join(
-            ", "
-          ),
-        firstLoop:
-          suffixes[0] ?? "",
-        lastLoop:
-          suffixes[
-          suffixes.length - 1
-          ] ?? "",
+          sortedTickets
+            .map(
+              (ticket) =>
+                normalizeText(
+                  ticket.number
+                )
+            )
+            .join(", "),
+
         assignmentIds:
           [
             ...group.assignmentIds,
@@ -6745,7 +6804,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
     );
 
     /* =====================================================
-       HOJA 8: AUDITORÍA
+       HOJA 9: AUDITORÍA
     ===================================================== */
 
     const auditSheet =
@@ -6755,36 +6814,24 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
 
     auditSheet.columns = [
       {
-        header:
-          "Tipo de validación",
-        key:
-          "validation",
-        width:
-          42,
+        header: "Validación",
+        key: "validation",
+        width: 42,
       },
       {
-        header:
-          "Cantidad",
-        key:
-          "quantity",
-        width:
-          15,
+        header: "Cantidad",
+        key: "quantity",
+        width: 15,
       },
       {
-        header:
-          "Resultado",
-        key:
-          "result",
-        width:
-          18,
+        header: "Resultado",
+        key: "result",
+        width: 18,
       },
       {
-        header:
-          "Detalle",
-        key:
-          "detail",
-        width:
-          100,
+        header: "Detalle",
+        key: "detail",
+        width: 100,
       },
     ];
 
@@ -6798,38 +6845,40 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       {
         validation:
           "Números duplicados",
+
         quantity:
           duplicatedNumbers.length,
+
         result:
-          duplicatedNumbers.length ===
-            0
+          duplicatedNumbers.length === 0
             ? "CORRECTO"
             : "REVISAR",
+
         detail:
-          duplicatedNumbers.length ===
-            0
-            ? "No existen números repetidos."
+          duplicatedNumbers.length === 0
+            ? "No existen duplicados."
             : duplicatedNumbers
               .map(
                 (item) =>
-                  `${item.number} (${item.quantity} veces)`
+                  `${item.number} (${item.quantity})`
               )
               .join(", "),
       },
       {
         validation:
-          "Números con formato inválido",
+          "Formatos inválidos",
+
         quantity:
           invalidNumberFormatTickets.length,
+
         result:
-          invalidNumberFormatTickets.length ===
-            0
+          invalidNumberFormatTickets.length === 0
             ? "CORRECTO"
             : "REVISAR",
+
         detail:
-          invalidNumberFormatTickets.length ===
-            0
-            ? "Todos los números tienen prefijo y sufijo válidos."
+          invalidNumberFormatTickets.length === 0
+            ? "Todos los números tienen formato válido."
             : invalidNumberFormatTickets
               .map(
                 (item) =>
@@ -6840,206 +6889,152 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       {
         validation:
           "Loops sin asignaciones",
+
         quantity:
           unassignedLoops.length,
+
         result:
           "INFORMATIVO",
+
         detail:
-          unassignedLoops.length ===
-            0
-            ? "Todos los loops tienen al menos un ASSIGNED."
-            : `No amplían el rango: ${unassignedLoops
+          unassignedLoops.length
+            ? unassignedLoops
               .map(
                 (loop) =>
                   loop.suffix
               )
-              .join(", ")}`,
-      },
-      {
-        validation:
-          "Disponibles dentro de loops habilitados",
-        quantity:
-          availableInsideEnabledLoops.length,
-        result:
-          availableInsideEnabledLoops.length ===
-            0
-            ? "CORRECTO"
-            : "INFORMATIVO",
-        detail:
-          availableInsideEnabledLoops.length ===
-            0
-            ? "No existen AVAILABLE dentro del rango."
-            : "Si uno de estos números sale, debe repetirse el sorteo.",
+              .join(", ")
+            : "Ninguno.",
       },
       {
         validation:
           "Asignados sin DNI",
+
         quantity:
           assignedWithoutDni.length,
+
         result:
-          assignedWithoutDni.length ===
-            0
+          assignedWithoutDni.length === 0
             ? "CORRECTO"
             : "REVISAR",
+
         detail:
-          assignedWithoutDni.length ===
-            0
-            ? "Todos los ASSIGNED tienen DNI."
-            : assignedWithoutDni
+          assignedWithoutDni.length
+            ? assignedWithoutDni
               .map(
-                (item) =>
-                  item.number
+                (ticket) =>
+                  ticket.number
               )
-              .join(", "),
+              .join(", ")
+            : "Todos tienen DNI.",
       },
       {
         validation:
           "Asignados sin código",
+
         quantity:
           assignedWithoutCode.length,
+
         result:
-          assignedWithoutCode.length ===
-            0
+          assignedWithoutCode.length === 0
             ? "CORRECTO"
             : "REVISAR",
+
         detail:
-          assignedWithoutCode.length ===
-            0
-            ? "Todos los ASSIGNED tienen código."
-            : assignedWithoutCode
+          assignedWithoutCode.length
+            ? assignedWithoutCode
               .map(
-                (item) =>
-                  item.number
+                (ticket) =>
+                  ticket.number
               )
-              .join(", "),
-      },
-      {
-        validation:
-          "Asignados sin assignmentId",
-        quantity:
-          assignedWithoutAssignmentId.length,
-        result:
-          assignedWithoutAssignmentId.length ===
-            0
-            ? "CORRECTO"
-            : "REVISAR",
-        detail:
-          assignedWithoutAssignmentId.length ===
-            0
-            ? "Todos los ASSIGNED tienen trazabilidad."
-            : assignedWithoutAssignmentId
-              .map(
-                (item) =>
-                  item.number
-              )
-              .join(", "),
+              .join(", ")
+            : "Todos tienen código.",
       },
       {
         validation:
           "Asignados sin userId",
+
         quantity:
           assignedWithoutUserId.length,
+
         result:
-          assignedWithoutUserId.length ===
-            0
+          assignedWithoutUserId.length === 0
             ? "CORRECTO"
             : "REVISAR",
+
         detail:
-          assignedWithoutUserId.length ===
-            0
-            ? "Todos los ASSIGNED tienen userId."
-            : assignedWithoutUserId
+          assignedWithoutUserId.length
+            ? assignedWithoutUserId
               .map(
-                (item) =>
-                  item.number
+                (ticket) =>
+                  ticket.number
               )
-              .join(", "),
+              .join(", ")
+            : "Todos tienen userId.",
       },
       {
         validation:
-          "Asignados sin assignedAt",
-        quantity:
-          assignedWithoutAssignedAt.length,
-        result:
-          assignedWithoutAssignedAt.length ===
-            0
-            ? "CORRECTO"
-            : "REVISAR",
-        detail:
-          assignedWithoutAssignedAt.length ===
-            0
-            ? "Todos los ASSIGNED tienen fecha."
-            : assignedWithoutAssignedAt
-              .map(
-                (item) =>
-                  item.number
-              )
-              .join(", "),
-      },
-      {
-        validation:
-          "Disponibles con datos de propietario",
+          "Disponibles con propietario",
+
         quantity:
           availableWithOwnerData.length,
+
         result:
-          availableWithOwnerData.length ===
-            0
+          availableWithOwnerData.length === 0
             ? "CORRECTO"
             : "REVISAR",
+
         detail:
-          availableWithOwnerData.length ===
-            0
-            ? "Los AVAILABLE no tienen datos de propietario."
-            : availableWithOwnerData
+          availableWithOwnerData.length
+            ? availableWithOwnerData
               .map(
-                (item) =>
-                  `${item.number} - DNI: ${item.dni || "vacío"} - Código: ${item.code || "vacío"}`
+                (ticket) =>
+                  ticket.number
               )
-              .join(" | "),
+              .join(", ")
+            : "No existen inconsistencias.",
       },
       {
         validation:
-          "Coincidencia de total",
+          "Coincidencia de totales",
+
         quantity:
           totalClassified,
+
         result:
-          totalClassified ===
-            totalTickets
+          totalClassified === totalTickets
             ? "CORRECTO"
             : "REVISAR",
+
         detail:
-          `Total BD: ${totalTickets}. Total clasificado: ${totalClassified}.`,
+          `BD: ${totalTickets}. Clasificados: ${totalClassified}.`,
       },
       {
         validation:
           "Límite operativo",
+
         quantity:
           lastEnabledLoop?.suffix ??
           0,
+
         result:
           lastEnabledLoop
             ? "CORRECTO"
             : "REVISAR",
+
         detail:
           lastEnabledLoop
-            ? `Configurar el sorteo hasta el sufijo/loop ${lastEnabledLoop.suffix}.`
-            : "No existe ningún loop con ASSIGNED.",
+            ? `Configurar hasta el loop ${lastEnabledLoop.suffix}.`
+            : "No existen loops asignados.",
       },
     ];
 
-    for (
-      const audit of
-      auditRows
-    ) {
+    for (const audit of auditRows) {
       const row =
-        auditSheet.addRow(
-          audit
-        );
+        auditSheet.addRow(audit);
 
       const resultCell =
-        row.getCell(
-          "result"
-        );
+        row.getCell("result");
 
       resultCell.font = {
         bold: true,
@@ -7099,6 +7094,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
     ===================================================== */
 
     [
+      assignedAlphabeticalSheet,
       drawConfigSheet,
       loopSheet,
       assignedSheet,
@@ -7110,40 +7106,46 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       sheet.pageSetup = {
         orientation:
           "landscape",
+
         fitToPage:
           true,
+
         fitToWidth:
           1,
+
         fitToHeight:
           0,
+
         paperSize:
           9,
       };
 
-      sheet.headerFooter
-        .oddFooter =
+      sheet.headerFooter.oddFooter =
         "Página &P de &N - Generado por JLSystem";
     });
 
     summarySheet.pageSetup = {
       orientation:
         "portrait",
+
       fitToPage:
         true,
+
       fitToWidth:
         1,
+
       fitToHeight:
         0,
+
       paperSize:
         9,
     };
 
-    summarySheet.headerFooter
-      .oddFooter =
+    summarySheet.headerFooter.oddFooter =
       "Página &P de &N - Generado por JLSystem";
 
     /* =====================================================
-       9. ENVIAR EXCEL
+       9. ENVIAR ARCHIVO
     ===================================================== */
 
     const safeEventName =
@@ -7207,6 +7209,7 @@ exports.exportSortedRaffleNumbersExcel = async (req, res) => {
       return res.status(500).json({
         error:
           "Error interno al exportar Excel",
+
         details:
           error.message,
       });
