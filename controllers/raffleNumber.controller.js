@@ -3912,541 +3912,3306 @@ exports.getTicketsByDniGrouped =
    EXPORTAR EXCEL
 ===================================================== */
 
-exports.exportSortedRaffleNumbersExcel =
-  async (req, res) => {
+exports.exportSortedRaffleNumbersExcel = async (req, res) => {
+  const { eventId, code } = req.query;
 
-    const {
-      eventId,
-      code,
-    } = req.query;
+  if (!eventId) {
+    return res.status(400).json({
+      error: "Se requiere el eventId",
+    });
+  }
 
+  try {
+    /* =====================================================
+       1. BUSCAR EVENTO
+    ===================================================== */
 
-    if (!eventId) {
+    const event = await Event.findByPk(eventId, {
+      attributes: [
+        "id",
+        "name",
+        "raffleMode",
+        "raffleCurrentCapacity",
+        "raffleBlockSize",
+      ],
+      raw: true,
+    });
 
-      return res
-        .status(400)
-        .json({
-          error:
-            "Se requiere el eventId",
-        });
+    if (!event) {
+      return res.status(404).json({
+        error: "Evento no encontrado",
+      });
     }
 
+    /* =====================================================
+       2. CONSULTAR TICKETS
+    ===================================================== */
 
-    try {
+    const where = {
+      eventId,
+    };
 
-      const event =
-        await Event.findByPk(
-          eventId,
-          {
-            attributes: [
+    if (code) {
+      where.code = String(code)
+        .trim()
+        .toUpperCase();
+    }
 
-              "id",
+    /*
+     * No filtramos por estado porque necesitamos:
+     *
+     * ASSIGNED
+     * AVAILABLE
+     * VOID
+     * otros estados para auditoría
+     */
+    const numbers = await RaffleNumber.findAll({
+      where,
+      attributes: [
+        "id",
+        "number",
+        "code",
+        "dni",
+        "email",
+        "name",
+        "sequence",
+        "status",
+        "assignmentId",
+        "ticketIndex",
+        "blockNumber",
+        "assignedAt",
+        "voidedAt",
+        "voidReason",
+        "userId",
+      ],
+      raw: true,
+    });
 
-              "name",
+    /* =====================================================
+       3. FUNCIONES AUXILIARES
+    ===================================================== */
 
-              "raffleMode",
-            ],
-          }
-        );
-
-
-      if (!event) {
-
-        return res
-          .status(404)
-          .json({
-            error:
-              "Evento no encontrado",
-          });
+    const normalizeText = (value) => {
+      if (value === null || value === undefined) {
+        return "";
       }
 
+      return String(value).trim();
+    };
 
-      const where = {
-        eventId,
+    const normalizeStatus = (status) => {
+      return String(status || "SIN_ESTADO")
+        .trim()
+        .toUpperCase();
+    };
+
+    const formatDate = (value) => {
+      if (!value) {
+        return "";
+      }
+
+      const date = new Date(value);
+
+      if (Number.isNaN(date.getTime())) {
+        return "";
+      }
+
+      return date;
+    };
+
+    /*
+     * Ejemplos:
+     *
+     * A1   => prefix A, suffix 1
+     * Ñ20  => prefix Ñ, suffix 20
+     * AA5  => prefix AA, suffix 5
+     * 001  => sin prefijo, suffix 1
+     */
+    const getNumberParts = (value) => {
+      const original = normalizeText(value)
+        .toUpperCase();
+
+      const match = original.match(
+        /^([A-ZÑ]+)?(\d+)$/i
+      );
+
+      if (!match) {
+        return {
+          original,
+          prefix: "",
+          suffix: null,
+          valid: false,
+        };
+      }
+
+      return {
+        original,
+        prefix: match[1] || "",
+        suffix: Number.parseInt(
+          match[2],
+          10
+        ),
+        valid: true,
       };
+    };
 
+    const comparePrefixes = (
+      prefixA,
+      prefixB
+    ) => {
+      const a = normalizeText(prefixA)
+        .toUpperCase();
 
+      const b = normalizeText(prefixB)
+        .toUpperCase();
+
+      if (a.length !== b.length) {
+        return a.length - b.length;
+      }
+
+      return a.localeCompare(
+        b,
+        "es",
+        {
+          sensitivity: "base",
+        }
+      );
+    };
+
+    const compareTicketNumbers = (
+      ticketA,
+      ticketB
+    ) => {
       /*
-       * POOL:
-       *
-       * Excel solamente contiene
-       * tickets realmente asignados.
+       * En INCREMENTAL_POOL la secuencia
+       * representa el orden real de creación.
        */
       if (
         event.raffleMode ===
         "INCREMENTAL_POOL"
       ) {
-
-        where.status =
-          "ASSIGNED";
-      }
-
-
-      if (code) {
-
-        where.code =
-          String(code)
-            .toUpperCase();
-      }
-
-
-      const numbers =
-        await RaffleNumber.findAll(
-          {
-            where,
-
-            attributes: [
-
-              "number",
-
-              "code",
-
-              "dni",
-
-              "email",
-
-              "name",
-
-              "sequence",
-
-              "status",
-
-              "assignmentId",
-            ],
-          }
+        const sequenceA = Number(
+          ticketA.sequence
         );
 
-
-      /*
-       * Ordenar:
-       *
-       * A1
-       * A2
-       * B1
-       * ...
-       *
-       * y soportar LEGACY 001, 002...
-       */
-      const sortedNumbers =
-        [...numbers].sort(
-          (a, b) => {
-
-            /*
-             * En POOL tenemos sequence,
-             * que es el orden real.
-             */
-            if (
-              event.raffleMode ===
-              "INCREMENTAL_POOL"
-            ) {
-
-              return (
-                Number(
-                  a.sequence || 0
-                ) -
-                Number(
-                  b.sequence || 0
-                )
-              );
-            }
-
-
-            const getParts =
-              (str) => {
-
-                const match =
-                  String(str)
-                    .match(
-                      /^([A-ZÑ]+)?(\d+)$/i
-                    );
-
-
-                if (!match) {
-
-                  return [
-                    "",
-                    0
-                  ];
-                }
-
-
-                const prefix =
-                  match[1] ||
-                  "";
-
-
-                const suffix =
-                  parseInt(
-                    match[2],
-                    10
-                  );
-
-
-                return [
-                  prefix,
-                  suffix
-                ];
-              };
-
-
-            const [
-              prefixA,
-              suffixA
-            ] =
-              getParts(
-                a.number
-              );
-
-
-            const [
-              prefixB,
-              suffixB
-            ] =
-              getParts(
-                b.number
-              );
-
-
-            if (
-              prefixA.length !==
-              prefixB.length
-            ) {
-
-              return (
-                prefixA.length -
-                prefixB.length
-              );
-            }
-
-
-            const prefixCompare =
-              prefixA.localeCompare(
-                prefixB
-              );
-
-
-            if (
-              prefixCompare !==
-              0
-            ) {
-
-              return prefixCompare;
-            }
-
-
-            return (
-              suffixA -
-              suffixB
-            );
-          }
+        const sequenceB = Number(
+          ticketB.sequence
         );
-
-
-      const workbook =
-        new ExcelJS.Workbook();
-
-
-      /* ===============================================
-         HOJA 1
-      =============================================== */
-
-      const worksheet =
-        workbook.addWorksheet(
-          "Tickets Ordenados"
-        );
-
-
-      worksheet.columns = [
-
-        {
-          header:
-            "Número",
-
-          key:
-            "number",
-
-          width:
-            12,
-        },
-
-        {
-          header:
-            "Código",
-
-          key:
-            "code",
-
-          width:
-            12,
-        },
-
-        {
-          header:
-            "DNI",
-
-          key:
-            "dni",
-
-          width:
-            15,
-        },
-
-        {
-          header:
-            "Email",
-
-          key:
-            "email",
-
-          width:
-            35,
-        },
-
-        {
-          header:
-            "Nombre",
-
-          key:
-            "name",
-
-          width:
-            30,
-        },
-
-        {
-          header:
-            "Estado",
-
-          key:
-            "status",
-
-          width:
-            15,
-        },
-      ];
-
-
-      for (
-        const ticket of
-        sortedNumbers
-      ) {
-
-        worksheet.addRow({
-
-          number:
-            ticket.number,
-
-          code:
-            ticket.code,
-
-          dni:
-            ticket.dni,
-
-          email:
-            ticket.email,
-
-          name:
-            ticket.name,
-
-          status:
-            ticket.status,
-        });
-      }
-
-
-      /* ===============================================
-         HOJA 2
-      =============================================== */
-
-      const resumenHoja =
-        workbook.addWorksheet(
-          "Resumen por DNI"
-        );
-
-
-      resumenHoja.columns = [
-
-        {
-          header:
-            "DNI",
-
-          key:
-            "dni",
-
-          width:
-            15,
-        },
-
-        {
-          header:
-            "Email",
-
-          key:
-            "email",
-
-          width:
-            35,
-        },
-
-        {
-          header:
-            "Nombre",
-
-          key:
-            "name",
-
-          width:
-            30,
-        },
-
-        {
-          header:
-            "Cantidad de Códigos",
-
-          key:
-            "cantidad",
-
-          width:
-            20,
-        },
-
-        {
-          header:
-            "Códigos",
-
-          key:
-            "codigos",
-
-          width:
-            100,
-        },
-      ];
-
-
-      const resumenMap =
-        new Map();
-
-
-      for (
-        const ticket of
-        sortedNumbers
-      ) {
-
-        const dni =
-          ticket.dni;
-
-
-        if (!dni) {
-          continue;
-        }
-
 
         if (
-          !resumenMap.has(
-            dni
-          )
+          Number.isFinite(sequenceA) &&
+          Number.isFinite(sequenceB) &&
+          sequenceA !== sequenceB
         ) {
-
-          resumenMap.set(
-            dni,
-            {
-
-              dni,
-
-              email:
-                ticket.email,
-
-              name:
-                ticket.name,
-
-              codigos: [
-                ticket.number
-              ],
-            }
-          );
-
-        } else {
-
-          resumenMap
-            .get(dni)
-            .codigos
-            .push(
-              ticket.number
-            );
+          return sequenceA - sequenceB;
         }
       }
 
+      const partsA = getNumberParts(
+        ticketA.number
+      );
 
-      for (
-        const resumen of
-        resumenMap.values()
+      const partsB = getNumberParts(
+        ticketB.number
+      );
+
+      if (
+        partsA.valid &&
+        partsB.valid
       ) {
+        const prefixComparison =
+          comparePrefixes(
+            partsA.prefix,
+            partsB.prefix
+          );
 
-        resumenHoja.addRow({
+        if (prefixComparison !== 0) {
+          return prefixComparison;
+        }
 
-          dni:
-            resumen.dni,
+        return (
+          partsA.suffix -
+          partsB.suffix
+        );
+      }
 
-          email:
-            resumen.email,
+      return normalizeText(
+        ticketA.number
+      ).localeCompare(
+        normalizeText(ticketB.number),
+        "es",
+        {
+          numeric: true,
+          sensitivity: "base",
+        }
+      );
+    };
 
-          name:
-            resumen.name,
+    const sortRaffleNumbers = (items) => {
+      return [...items].sort(
+        compareTicketNumbers
+      );
+    };
 
-          cantidad:
-            resumen
-              .codigos
-              .length,
+    const getLastTicketBySequence = (
+      items
+    ) => {
+      if (!items.length) {
+        return null;
+      }
 
-          codigos:
-            resumen
-              .codigos
-              .join(", "),
+      return [...items].sort(
+        (ticketA, ticketB) => {
+          const sequenceA = Number(
+            ticketA.sequence
+          );
+
+          const sequenceB = Number(
+            ticketB.sequence
+          );
+
+          if (
+            Number.isFinite(sequenceA) &&
+            Number.isFinite(sequenceB) &&
+            sequenceA !== sequenceB
+          ) {
+            return sequenceB - sequenceA;
+          }
+
+          return compareTicketNumbers(
+            ticketB,
+            ticketA
+          );
+        }
+      )[0];
+    };
+
+    const styleWorksheet = (
+      worksheet,
+      options = {}
+    ) => {
+      const {
+        freezeRows = 1,
+        autoFilter = true,
+        headerRow = 1,
+      } = options;
+
+      worksheet.views = [
+        {
+          state: "frozen",
+          ySplit: freezeRows,
+        },
+      ];
+
+      const header =
+        worksheet.getRow(headerRow);
+
+      header.font = {
+        bold: true,
+        color: {
+          argb: "FFFFFFFF",
+        },
+      };
+
+      header.fill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: {
+          argb: "FF1F4E78",
+        },
+      };
+
+      header.alignment = {
+        vertical: "middle",
+        horizontal: "center",
+        wrapText: true,
+      };
+
+      header.height = 28;
+
+      if (
+        autoFilter &&
+        worksheet.columnCount > 0
+      ) {
+        worksheet.autoFilter = {
+          from: {
+            row: headerRow,
+            column: 1,
+          },
+          to: {
+            row: headerRow,
+            column:
+              worksheet.columnCount,
+          },
+        };
+      }
+
+      worksheet.eachRow(
+        (row, rowNumber) => {
+          row.alignment = {
+            vertical: "middle",
+          };
+
+          if (
+            rowNumber > headerRow
+          ) {
+            row.eachCell((cell) => {
+              cell.border = {
+                top: {
+                  style: "thin",
+                  color: {
+                    argb: "FFD9E2F3",
+                  },
+                },
+                left: {
+                  style: "thin",
+                  color: {
+                    argb: "FFD9E2F3",
+                  },
+                },
+                bottom: {
+                  style: "thin",
+                  color: {
+                    argb: "FFD9E2F3",
+                  },
+                },
+                right: {
+                  style: "thin",
+                  color: {
+                    argb: "FFD9E2F3",
+                  },
+                },
+              };
+            });
+          }
+        }
+      );
+    };
+
+    const styleStatusCell = (
+      cell,
+      status
+    ) => {
+      const normalizedStatus =
+        normalizeStatus(status);
+
+      cell.font = {
+        bold: true,
+      };
+
+      if (
+        normalizedStatus ===
+        "ASSIGNED"
+      ) {
+        cell.fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: {
+            argb: "FFC6EFCE",
+          },
+        };
+
+        cell.font.color = {
+          argb: "FF006100",
+        };
+
+        return;
+      }
+
+      if (
+        normalizedStatus ===
+        "AVAILABLE"
+      ) {
+        cell.fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: {
+            argb: "FFFFEB9C",
+          },
+        };
+
+        cell.font.color = {
+          argb: "FF9C6500",
+        };
+
+        return;
+      }
+
+      cell.fill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: {
+          argb: "FFFFC7CE",
+        },
+      };
+
+      cell.font.color = {
+        argb: "FF9C0006",
+      };
+    };
+
+    const createTicketColumns = () => [
+      {
+        header: "ID",
+        key: "id",
+        width: 10,
+      },
+      {
+        header: "Número",
+        key: "number",
+        width: 15,
+      },
+      {
+        header: "Prefijo",
+        key: "prefix",
+        width: 14,
+      },
+      {
+        header: "Sufijo / Loop",
+        key: "suffix",
+        width: 16,
+      },
+      {
+        header: "Loop habilitado",
+        key: "loopEnabled",
+        width: 18,
+      },
+      {
+        header: "Código",
+        key: "code",
+        width: 16,
+      },
+      {
+        header: "DNI",
+        key: "dni",
+        width: 16,
+      },
+      {
+        header: "Email",
+        key: "email",
+        width: 35,
+      },
+      {
+        header: "Nombre",
+        key: "name",
+        width: 35,
+      },
+      {
+        header: "Estado",
+        key: "status",
+        width: 16,
+      },
+      {
+        header: "Secuencia",
+        key: "sequence",
+        width: 14,
+      },
+      {
+        header: "Bloque",
+        key: "blockNumber",
+        width: 12,
+      },
+      {
+        header: "Índice ticket",
+        key: "ticketIndex",
+        width: 15,
+      },
+      {
+        header: "Usuario ID",
+        key: "userId",
+        width: 13,
+      },
+      {
+        header: "Asignación ID",
+        key: "assignmentId",
+        width: 38,
+      },
+      {
+        header: "Fecha asignación",
+        key: "assignedAt",
+        width: 22,
+      },
+      {
+        header: "Fecha anulación",
+        key: "voidedAt",
+        width: 22,
+      },
+      {
+        header: "Motivo anulación",
+        key: "voidReason",
+        width: 40,
+      },
+      {
+        header: "Puede ser ganador",
+        key: "participa",
+        width: 20,
+      },
+    ];
+
+    /* =====================================================
+       4. CLASIFICAR TICKETS
+    ===================================================== */
+
+    const assignedTickets =
+      sortRaffleNumbers(
+        numbers.filter(
+          (ticket) =>
+            normalizeStatus(
+              ticket.status
+            ) === "ASSIGNED"
+        )
+      );
+
+    const availableTickets =
+      sortRaffleNumbers(
+        numbers.filter(
+          (ticket) =>
+            normalizeStatus(
+              ticket.status
+            ) === "AVAILABLE"
+        )
+      );
+
+    const voidTickets =
+      sortRaffleNumbers(
+        numbers.filter(
+          (ticket) =>
+            normalizeStatus(
+              ticket.status
+            ) === "VOID"
+        )
+      );
+
+    const otherStatusTickets =
+      sortRaffleNumbers(
+        numbers.filter((ticket) => {
+          const status =
+            normalizeStatus(
+              ticket.status
+            );
+
+          return ![
+            "ASSIGNED",
+            "AVAILABLE",
+            "VOID",
+          ].includes(status);
+        })
+      );
+
+    const excludedTickets =
+      sortRaffleNumbers([
+        ...availableTickets,
+        ...voidTickets,
+        ...otherStatusTickets,
+      ]);
+
+    /* =====================================================
+       5. ANALIZAR LOOPS
+    ===================================================== */
+
+    /*
+     * REGLA:
+     *
+     * Cada sufijo es un loop.
+     *
+     * Si el loop tiene 0 ASSIGNED:
+     *   No amplía el rango del sorteo.
+     *
+     * Si el loop tiene al menos 1 ASSIGNED:
+     *   Todo el loop queda habilitado dentro del rango.
+     *
+     * Sin embargo, solamente un ticket ASSIGNED
+     * puede ser declarado ganador.
+     */
+
+    const parsedTickets =
+      numbers.map((ticket) => {
+        const parts = getNumberParts(
+          ticket.number
+        );
+
+        return {
+          ...ticket,
+          parsedPrefix:
+            parts.prefix,
+          parsedSuffix:
+            parts.suffix,
+          parsedValid:
+            parts.valid,
+        };
+      });
+
+    const validParsedTickets =
+      parsedTickets.filter(
+        (ticket) =>
+          ticket.parsedValid &&
+          Number.isInteger(
+            ticket.parsedSuffix
+          )
+      );
+
+    const invalidNumberFormatTickets =
+      parsedTickets.filter(
+        (ticket) =>
+          !ticket.parsedValid
+      );
+
+    const loopMap = new Map();
+
+    for (
+      const ticket of
+      validParsedTickets
+    ) {
+      const suffix =
+        ticket.parsedSuffix;
+
+      const status =
+        normalizeStatus(
+          ticket.status
+        );
+
+      if (!loopMap.has(suffix)) {
+        loopMap.set(suffix, {
+          suffix,
+          tickets: [],
+          prefixes: new Set(),
+          total: 0,
+          assigned: 0,
+          available: 0,
+          void: 0,
+          other: 0,
+          firstSequence: null,
+          lastSequence: null,
         });
       }
 
+      const loop =
+        loopMap.get(suffix);
 
-      res.setHeader(
-        "Content-Type",
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      loop.tickets.push(ticket);
+
+      loop.prefixes.add(
+        ticket.parsedPrefix ||
+        "SIN PREFIJO"
       );
 
+      loop.total += 1;
 
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename="reporte_tickets_evento_${eventId}.xlsx"`
+      if (status === "ASSIGNED") {
+        loop.assigned += 1;
+      } else if (
+        status === "AVAILABLE"
+      ) {
+        loop.available += 1;
+      } else if (
+        status === "VOID"
+      ) {
+        loop.void += 1;
+      } else {
+        loop.other += 1;
+      }
+
+      const sequence = Number(
+        ticket.sequence
       );
-
-
-      await workbook.xlsx.write(
-        res
-      );
-
-
-      return res.end();
-
-    } catch (error) {
-
-      console.error(
-        "Error al exportar Excel:",
-        error
-      );
-
 
       if (
-        !res.headersSent
+        Number.isFinite(sequence)
       ) {
+        if (
+          loop.firstSequence === null ||
+          sequence <
+          loop.firstSequence
+        ) {
+          loop.firstSequence =
+            sequence;
+        }
 
-        return res
-          .status(500)
-          .json({
-
-            error:
-              "Error interno al exportar Excel",
-
-            details:
-              error.message,
-          });
+        if (
+          loop.lastSequence === null ||
+          sequence >
+          loop.lastSequence
+        ) {
+          loop.lastSequence =
+            sequence;
+        }
       }
     }
-  };
+
+    const createdLoops = [
+      ...loopMap.values(),
+    ].sort(
+      (loopA, loopB) =>
+        loopA.suffix -
+        loopB.suffix
+    );
+
+    const enabledLoops =
+      createdLoops.filter(
+        (loop) =>
+          loop.assigned > 0
+      );
+
+    const fullyAssignedLoops =
+      createdLoops.filter(
+        (loop) =>
+          loop.total > 0 &&
+          loop.assigned ===
+          loop.total
+      );
+
+    const partiallyAssignedLoops =
+      createdLoops.filter(
+        (loop) =>
+          loop.assigned > 0 &&
+          loop.assigned <
+          loop.total
+      );
+
+    const unassignedLoops =
+      createdLoops.filter(
+        (loop) =>
+          loop.assigned === 0
+      );
+
+    const enabledSuffixSet =
+      new Set(
+        enabledLoops.map(
+          (loop) =>
+            loop.suffix
+        )
+      );
+
+    const ticketsInsideEnabledLoops =
+      validParsedTickets.filter(
+        (ticket) =>
+          enabledSuffixSet.has(
+            ticket.parsedSuffix
+          )
+      );
+
+    const assignedInsideEnabledLoops =
+      ticketsInsideEnabledLoops.filter(
+        (ticket) =>
+          normalizeStatus(
+            ticket.status
+          ) === "ASSIGNED"
+      );
+
+    const availableInsideEnabledLoops =
+      ticketsInsideEnabledLoops.filter(
+        (ticket) =>
+          normalizeStatus(
+            ticket.status
+          ) === "AVAILABLE"
+      );
+
+    const voidInsideEnabledLoops =
+      ticketsInsideEnabledLoops.filter(
+        (ticket) =>
+          normalizeStatus(
+            ticket.status
+          ) === "VOID"
+      );
+
+    const firstCreatedLoop =
+      createdLoops.length
+        ? createdLoops[0]
+        : null;
+
+    const lastCreatedLoop =
+      createdLoops.length
+        ? createdLoops[
+        createdLoops.length - 1
+        ]
+        : null;
+
+    const firstEnabledLoop =
+      enabledLoops.length
+        ? enabledLoops[0]
+        : null;
+
+    const lastEnabledLoop =
+      enabledLoops.length
+        ? enabledLoops[
+        enabledLoops.length - 1
+        ]
+        : null;
+
+    const lastCreatedTicket =
+      getLastTicketBySequence(
+        validParsedTickets
+      );
+
+    const lastAssignedTicket =
+      getLastTicketBySequence(
+        validParsedTickets.filter(
+          (ticket) =>
+            normalizeStatus(
+              ticket.status
+            ) === "ASSIGNED"
+        )
+      );
+
+    const lastCreatedParts =
+      lastCreatedTicket
+        ? getNumberParts(
+          lastCreatedTicket.number
+        )
+        : null;
+
+    const lastAssignedParts =
+      lastAssignedTicket
+        ? getNumberParts(
+          lastAssignedTicket.number
+        )
+        : null;
+
+    const addTicketRows = (
+      worksheet,
+      tickets,
+      canBeWinner
+    ) => {
+      for (const ticket of tickets) {
+        const parts =
+          getNumberParts(
+            ticket.number
+          );
+
+        const loopEnabled =
+          parts.valid &&
+          enabledSuffixSet.has(
+            parts.suffix
+          );
+
+        const row =
+          worksheet.addRow({
+            id: ticket.id,
+            number:
+              normalizeText(
+                ticket.number
+              ),
+            prefix:
+              parts.valid
+                ? parts.prefix ||
+                "SIN PREFIJO"
+                : "FORMATO INVÁLIDO",
+            suffix:
+              parts.valid
+                ? parts.suffix
+                : "",
+            loopEnabled:
+              loopEnabled
+                ? "SÍ"
+                : "NO",
+            code:
+              normalizeText(
+                ticket.code
+              ),
+            dni:
+              normalizeText(
+                ticket.dni
+              ),
+            email:
+              normalizeText(
+                ticket.email
+              ),
+            name:
+              normalizeText(
+                ticket.name
+              ),
+            status:
+              normalizeStatus(
+                ticket.status
+              ),
+            sequence:
+              ticket.sequence ?? "",
+            blockNumber:
+              ticket.blockNumber ?? "",
+            ticketIndex:
+              ticket.ticketIndex ?? "",
+            userId:
+              ticket.userId ?? "",
+            assignmentId:
+              normalizeText(
+                ticket.assignmentId
+              ),
+            assignedAt:
+              formatDate(
+                ticket.assignedAt
+              ),
+            voidedAt:
+              formatDate(
+                ticket.voidedAt
+              ),
+            voidReason:
+              normalizeText(
+                ticket.voidReason
+              ),
+            participa:
+              canBeWinner
+                ? "SÍ"
+                : "NO",
+          });
+
+        styleStatusCell(
+          row.getCell("status"),
+          ticket.status
+        );
+
+        row.getCell(
+          "loopEnabled"
+        ).font = {
+          bold: true,
+          color: {
+            argb:
+              loopEnabled
+                ? "FF006100"
+                : "FF9C0006",
+          },
+        };
+
+        row.getCell(
+          "participa"
+        ).font = {
+          bold: true,
+          color: {
+            argb:
+              canBeWinner
+                ? "FF006100"
+                : "FF9C0006",
+          },
+        };
+
+        if (ticket.assignedAt) {
+          row.getCell(
+            "assignedAt"
+          ).numFmt =
+            "dd/mm/yyyy hh:mm:ss";
+        }
+
+        if (ticket.voidedAt) {
+          row.getCell(
+            "voidedAt"
+          ).numFmt =
+            "dd/mm/yyyy hh:mm:ss";
+        }
+      }
+    };
+
+    /* =====================================================
+       6. MÉTRICAS Y VALIDACIONES
+    ===================================================== */
+
+    const totalTickets =
+      numbers.length;
+
+    const totalAssigned =
+      assignedTickets.length;
+
+    const totalAvailable =
+      availableTickets.length;
+
+    const totalVoid =
+      voidTickets.length;
+
+    const totalOtherStatus =
+      otherStatusTickets.length;
+
+    const assignedPercentage =
+      totalTickets > 0
+        ? totalAssigned /
+        totalTickets
+        : 0;
+
+    const availablePercentage =
+      totalTickets > 0
+        ? totalAvailable /
+        totalTickets
+        : 0;
+
+    const uniqueAssignedNumbers =
+      new Set(
+        assignedTickets.map(
+          (ticket) =>
+            normalizeText(
+              ticket.number
+            ).toUpperCase()
+        )
+      );
+
+    const uniqueDnis =
+      new Set(
+        assignedTickets
+          .map((ticket) =>
+            normalizeText(
+              ticket.dni
+            )
+          )
+          .filter(Boolean)
+      );
+
+    const uniqueCodes =
+      new Set(
+        assignedTickets
+          .map((ticket) =>
+            normalizeText(
+              ticket.code
+            ).toUpperCase()
+          )
+          .filter(Boolean)
+      );
+
+    const numberCounter =
+      new Map();
+
+    for (const ticket of numbers) {
+      const number =
+        normalizeText(
+          ticket.number
+        ).toUpperCase();
+
+      if (!number) {
+        continue;
+      }
+
+      numberCounter.set(
+        number,
+        (
+          numberCounter.get(
+            number
+          ) || 0
+        ) + 1
+      );
+    }
+
+    const duplicatedNumbers = [
+      ...numberCounter.entries(),
+    ]
+      .filter(
+        ([, quantity]) =>
+          quantity > 1
+      )
+      .map(
+        ([number, quantity]) => ({
+          number,
+          quantity,
+        })
+      );
+
+    const assignedWithoutDni =
+      assignedTickets.filter(
+        (ticket) =>
+          !normalizeText(
+            ticket.dni
+          )
+      );
+
+    const assignedWithoutCode =
+      assignedTickets.filter(
+        (ticket) =>
+          !normalizeText(
+            ticket.code
+          )
+      );
+
+    const assignedWithoutName =
+      assignedTickets.filter(
+        (ticket) =>
+          !normalizeText(
+            ticket.name
+          )
+      );
+
+    const assignedWithoutAssignmentId =
+      assignedTickets.filter(
+        (ticket) =>
+          !normalizeText(
+            ticket.assignmentId
+          )
+      );
+
+    const assignedWithoutUserId =
+      assignedTickets.filter(
+        (ticket) =>
+          !ticket.userId
+      );
+
+    const assignedWithoutAssignedAt =
+      assignedTickets.filter(
+        (ticket) =>
+          !ticket.assignedAt
+      );
+
+    const availableWithOwnerData =
+      availableTickets.filter(
+        (ticket) =>
+          normalizeText(
+            ticket.dni
+          ) ||
+          normalizeText(
+            ticket.code
+          ) ||
+          normalizeText(
+            ticket.name
+          ) ||
+          ticket.userId ||
+          normalizeText(
+            ticket.assignmentId
+          )
+      );
+
+    const invalidAssignedTickets =
+      assignedTickets.filter(
+        (ticket) =>
+          !normalizeText(
+            ticket.number
+          ) ||
+          !normalizeText(
+            ticket.dni
+          ) ||
+          !normalizeText(
+            ticket.code
+          )
+      );
+
+    /* =====================================================
+       7. CREAR WORKBOOK
+    ===================================================== */
+
+    const workbook =
+      new ExcelJS.Workbook();
+
+    workbook.creator =
+      "JLSystem";
+
+    workbook.lastModifiedBy =
+      "JLSystem";
+
+    workbook.created =
+      new Date();
+
+    workbook.modified =
+      new Date();
+
+    workbook.properties = {
+      title:
+        `Reporte de tickets - ${event.name}`,
+      subject:
+        `Evento ${event.id}`,
+      description:
+        "Reporte completo de tickets, loops, exclusiones y auditoría",
+      company:
+        "JLSystem",
+    };
+
+    workbook.calcProperties
+      .fullCalcOnLoad = true;
+
+    /* =====================================================
+       HOJA 1: RESUMEN GENERAL
+    ===================================================== */
+
+    const summarySheet =
+      workbook.addWorksheet(
+        "Resumen General"
+      );
+
+    summarySheet.columns = [
+      {
+        key: "concept",
+        width: 43,
+      },
+      {
+        key: "value",
+        width: 25,
+      },
+      {
+        key: "detail",
+        width: 75,
+      },
+    ];
+
+    summarySheet.mergeCells(
+      "A1:C1"
+    );
+
+    const summaryTitle =
+      summarySheet.getCell("A1");
+
+    summaryTitle.value =
+      "REPORTE GENERAL DEL SORTEO";
+
+    summaryTitle.font = {
+      bold: true,
+      size: 18,
+      color: {
+        argb: "FFFFFFFF",
+      },
+    };
+
+    summaryTitle.alignment = {
+      horizontal: "center",
+      vertical: "middle",
+    };
+
+    summaryTitle.fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: {
+        argb: "FF17365D",
+      },
+    };
+
+    summarySheet.getRow(1)
+      .height = 32;
+
+    const summaryInformation = [
+      [
+        "Evento",
+        event.name,
+        `ID: ${event.id}`,
+      ],
+      [
+        "Modo de sorteo",
+        event.raffleMode || "",
+        "",
+      ],
+      [
+        "Filtro aplicado",
+        code
+          ? `Código: ${String(
+            code
+          ).toUpperCase()}`
+          : "Ninguno",
+        code
+          ? "El análisis de loops es parcial porque se exportó un solo código. No utilizar este límite como límite global."
+          : "El reporte contempla todo el evento.",
+      ],
+      [
+        "Fecha de generación",
+        new Date(),
+        "Fecha y hora de creación del archivo.",
+      ],
+      ["", "", ""],
+      [
+        "Total de tickets creados",
+        totalTickets,
+        "Total de registros encontrados.",
+      ],
+      [
+        "Tickets asignados",
+        totalAssigned,
+        "Únicos tickets que pueden ser ganadores.",
+      ],
+      [
+        "Tickets disponibles",
+        totalAvailable,
+        "No tienen propietario.",
+      ],
+      [
+        "Tickets anulados",
+        totalVoid,
+        "No participan.",
+      ],
+      [
+        "Otros estados",
+        totalOtherStatus,
+        "Estados diferentes de ASSIGNED, AVAILABLE y VOID.",
+      ],
+      [
+        "Total excluidos como ganadores",
+        excludedTickets.length,
+        "Todos los registros cuyo estado no es ASSIGNED.",
+      ],
+      [
+        "% asignado",
+        assignedPercentage,
+        "Porcentaje asignado del pool.",
+      ],
+      [
+        "% disponible",
+        availablePercentage,
+        "Porcentaje aún disponible.",
+      ],
+      ["", "", ""],
+      [
+        "Primer loop creado",
+        firstCreatedLoop?.suffix ??
+        "N/A",
+        "Primer sufijo encontrado.",
+      ],
+      [
+        "Último loop creado",
+        lastCreatedLoop?.suffix ??
+        "N/A",
+        "Último sufijo generado, aunque podría no tener asignaciones.",
+      ],
+      [
+        "Primer loop habilitado",
+        firstEnabledLoop?.suffix ??
+        "N/A",
+        "Primer sufijo con al menos un ASSIGNED.",
+      ],
+      [
+        "Último loop habilitado",
+        lastEnabledLoop?.suffix ??
+        "N/A",
+        "Límite máximo recomendado del sorteo.",
+      ],
+      [
+        "Loops creados",
+        createdLoops.length,
+        "Cantidad total de sufijos encontrados.",
+      ],
+      [
+        "Loops habilitados",
+        enabledLoops.length,
+        "Loops con al menos un ASSIGNED.",
+      ],
+      [
+        "Loops completamente asignados",
+        fullyAssignedLoops.length,
+        "Todos los tickets del loop están ASSIGNED.",
+      ],
+      [
+        "Loops parcialmente asignados",
+        partiallyAssignedLoops.length,
+        "Tienen ASSIGNED y también tickets no asignados o anulados.",
+      ],
+      [
+        "Loops sin asignaciones",
+        unassignedLoops.length,
+        "No amplían el rango del sorteo.",
+      ],
+      [
+        "Último ticket creado",
+        lastCreatedTicket?.number ||
+        "N/A",
+        "Último ticket según sequence.",
+      ],
+      [
+        "Último prefijo creado",
+        lastCreatedParts
+          ? lastCreatedParts.prefix ||
+          "SIN PREFIJO"
+          : "N/A",
+        "Prefijo del último ticket creado.",
+      ],
+      [
+        "Último sufijo creado",
+        lastCreatedParts?.suffix ??
+        "N/A",
+        "Sufijo del último ticket creado.",
+      ],
+      [
+        "Último ticket asignado",
+        lastAssignedTicket?.number ||
+        "N/A",
+        "Último ASSIGNED según sequence.",
+      ],
+      [
+        "Último prefijo asignado",
+        lastAssignedParts
+          ? lastAssignedParts.prefix ||
+          "SIN PREFIJO"
+          : "N/A",
+        "Prefijo del último ticket asignado.",
+      ],
+      [
+        "Último sufijo asignado",
+        lastAssignedParts?.suffix ??
+        "N/A",
+        "Sufijo del último ticket asignado.",
+      ],
+      [
+        "Tickets dentro de loops habilitados",
+        ticketsInsideEnabledLoops.length,
+        "Todos los estados dentro de loops con al menos un ASSIGNED.",
+      ],
+      [
+        "Asignados dentro de loops habilitados",
+        assignedInsideEnabledLoops.length,
+        "Tickets que pueden ser ganadores.",
+      ],
+      [
+        "Disponibles dentro de loops habilitados",
+        availableInsideEnabledLoops.length,
+        "Si uno sale, no tiene dueño y debe repetirse el sorteo.",
+      ],
+      [
+        "Anulados dentro de loops habilitados",
+        voidInsideEnabledLoops.length,
+        "Si uno sale, no puede ganar.",
+      ],
+      ["", "", ""],
+      [
+        "Participantes únicos por DNI",
+        uniqueDnis.size,
+        "DNI diferentes con tickets ASSIGNED.",
+      ],
+      [
+        "Códigos de compra únicos",
+        uniqueCodes.size,
+        "Códigos diferentes con tickets ASSIGNED.",
+      ],
+      [
+        "Números asignados únicos",
+        uniqueAssignedNumbers.size,
+        "Debe coincidir con el total ASSIGNED.",
+      ],
+      ["", "", ""],
+      [
+        "Números duplicados",
+        duplicatedNumbers.length,
+        "Debe ser 0.",
+      ],
+      [
+        "Números con formato inválido",
+        invalidNumberFormatTickets.length,
+        "No pudieron separarse en prefijo y sufijo.",
+      ],
+      [
+        "Asignados sin DNI",
+        assignedWithoutDni.length,
+        "ASSIGNED sin DNI.",
+      ],
+      [
+        "Asignados sin código",
+        assignedWithoutCode.length,
+        "ASSIGNED sin código.",
+      ],
+      [
+        "Asignados sin nombre",
+        assignedWithoutName.length,
+        "ASSIGNED sin nombre.",
+      ],
+      [
+        "Asignados sin assignmentId",
+        assignedWithoutAssignmentId.length,
+        "ASSIGNED sin trazabilidad.",
+      ],
+      [
+        "Asignados sin userId",
+        assignedWithoutUserId.length,
+        "ASSIGNED sin relación con Users.",
+      ],
+      [
+        "Asignados sin fecha",
+        assignedWithoutAssignedAt.length,
+        "ASSIGNED sin assignedAt.",
+      ],
+      [
+        "Disponibles con datos de propietario",
+        availableWithOwnerData.length,
+        "Posible inconsistencia.",
+      ],
+      [
+        "Asignados con datos críticos faltantes",
+        invalidAssignedTickets.length,
+        "ASSIGNED sin número, DNI o código.",
+      ],
+    ];
+
+    summaryInformation.forEach(
+      (item, index) => {
+        const rowNumber =
+          index + 3;
+
+        const row =
+          summarySheet.getRow(
+            rowNumber
+          );
+
+        row.getCell(1).value =
+          item[0];
+
+        row.getCell(2).value =
+          item[1];
+
+        row.getCell(3).value =
+          item[2];
+
+        if (item[0] === "") {
+          row.height = 8;
+          return;
+        }
+
+        row.getCell(1).font = {
+          bold: true,
+        };
+
+        row.eachCell((cell) => {
+          cell.border = {
+            top: {
+              style: "thin",
+              color: {
+                argb: "FFD9E2F3",
+              },
+            },
+            left: {
+              style: "thin",
+              color: {
+                argb: "FFD9E2F3",
+              },
+            },
+            bottom: {
+              style: "thin",
+              color: {
+                argb: "FFD9E2F3",
+              },
+            },
+            right: {
+              style: "thin",
+              color: {
+                argb: "FFD9E2F3",
+              },
+            },
+          };
+
+          cell.alignment = {
+            vertical: "middle",
+            wrapText: true,
+          };
+        });
+      }
+    );
+
+    summaryInformation.forEach(
+      (item, index) => {
+        const rowNumber =
+          index + 3;
+
+        if (
+          item[0] ===
+          "Fecha de generación"
+        ) {
+          summarySheet.getCell(
+            rowNumber,
+            2
+          ).numFmt =
+            "dd/mm/yyyy hh:mm:ss";
+        }
+
+        if (
+          [
+            "% asignado",
+            "% disponible",
+          ].includes(item[0])
+        ) {
+          summarySheet.getCell(
+            rowNumber,
+            2
+          ).numFmt = "0.00%";
+        }
+      }
+    );
+
+    const warningConcepts =
+      new Set([
+        "Números duplicados",
+        "Números con formato inválido",
+        "Asignados sin DNI",
+        "Asignados sin código",
+        "Asignados sin nombre",
+        "Asignados sin assignmentId",
+        "Asignados sin userId",
+        "Asignados sin fecha",
+        "Disponibles con datos de propietario",
+        "Asignados con datos críticos faltantes",
+      ]);
+
+    summarySheet.eachRow(
+      (row) => {
+        const concept =
+          normalizeText(
+            row.getCell(1).value
+          );
+
+        const value =
+          Number(
+            row.getCell(2).value ||
+            0
+          );
+
+        if (
+          warningConcepts.has(
+            concept
+          ) &&
+          value > 0
+        ) {
+          row.getCell(2).fill = {
+            type: "pattern",
+            pattern: "solid",
+            fgColor: {
+              argb: "FFFFC7CE",
+            },
+          };
+
+          row.getCell(2).font = {
+            bold: true,
+            color: {
+              argb: "FF9C0006",
+            },
+          };
+        }
+      }
+    );
+
+    summarySheet.views = [
+      {
+        state: "frozen",
+        ySplit: 1,
+      },
+    ];
+
+    /* =====================================================
+       HOJA 2: CONFIGURACIÓN DEL SORTEO
+    ===================================================== */
+
+    const drawConfigSheet =
+      workbook.addWorksheet(
+        "Configuración Sorteo"
+      );
+
+    drawConfigSheet.columns = [
+      {
+        header: "Parámetro",
+        key: "parameter",
+        width: 45,
+      },
+      {
+        header: "Valor",
+        key: "value",
+        width: 28,
+      },
+      {
+        header: "Explicación",
+        key: "description",
+        width: 85,
+      },
+    ];
+
+    const drawConfiguration = [
+      {
+        parameter:
+          "Regla de habilitación",
+        value:
+          "Mínimo 1 ASSIGNED",
+        description:
+          "Un loop completo se incluye cuando contiene al menos un ticket ASSIGNED.",
+      },
+      {
+        parameter:
+          "Primer loop habilitado",
+        value:
+          firstEnabledLoop?.suffix ??
+          "N/A",
+        description:
+          "Primer sufijo con al menos un ticket asignado.",
+      },
+      {
+        parameter:
+          "Último loop habilitado",
+        value:
+          lastEnabledLoop?.suffix ??
+          "N/A",
+        description:
+          "Límite máximo recomendado del sorteo.",
+      },
+      {
+        parameter:
+          "Último loop creado",
+        value:
+          lastCreatedLoop?.suffix ??
+          "N/A",
+        description:
+          "Puede ser mayor al límite operativo si los últimos loops no tienen asignaciones.",
+      },
+      {
+        parameter:
+          "Último ticket creado",
+        value:
+          lastCreatedTicket?.number ||
+          "N/A",
+        description:
+          "Último número creado según sequence.",
+      },
+      {
+        parameter:
+          "Último prefijo creado",
+        value:
+          lastCreatedParts
+            ? lastCreatedParts
+              .prefix ||
+            "SIN PREFIJO"
+            : "N/A",
+        description:
+          "Prefijo del último ticket creado.",
+      },
+      {
+        parameter:
+          "Último sufijo creado",
+        value:
+          lastCreatedParts?.suffix ??
+          "N/A",
+        description:
+          "Sufijo del último ticket creado.",
+      },
+      {
+        parameter:
+          "Último ticket asignado",
+        value:
+          lastAssignedTicket?.number ||
+          "N/A",
+        description:
+          "Último número ASSIGNED según sequence.",
+      },
+      {
+        parameter:
+          "Último prefijo asignado",
+        value:
+          lastAssignedParts
+            ? lastAssignedParts
+              .prefix ||
+            "SIN PREFIJO"
+            : "N/A",
+        description:
+          "Prefijo del último ticket asignado.",
+      },
+      {
+        parameter:
+          "Último sufijo asignado",
+        value:
+          lastAssignedParts?.suffix ??
+          "N/A",
+        description:
+          "Sufijo del último ticket asignado.",
+      },
+      {
+        parameter:
+          "Loops habilitados",
+        value:
+          enabledLoops.length,
+        description:
+          "Loops con uno o más ASSIGNED.",
+      },
+      {
+        parameter:
+          "Tickets que pueden ganar",
+        value:
+          assignedInsideEnabledLoops.length,
+        description:
+          "Solo tickets ASSIGNED.",
+      },
+      {
+        parameter:
+          "Disponibles dentro del rango",
+        value:
+          availableInsideEnabledLoops.length,
+        description:
+          "Si uno sale, debe repetirse el sorteo.",
+      },
+      {
+        parameter:
+          "Anulados dentro del rango",
+        value:
+          voidInsideEnabledLoops.length,
+        description:
+          "Si uno sale, debe repetirse el sorteo.",
+      },
+    ];
+
+    drawConfiguration.forEach(
+      (item) => {
+        drawConfigSheet.addRow(
+          item
+        );
+      }
+    );
+
+    styleWorksheet(
+      drawConfigSheet
+    );
+
+    /* =====================================================
+       HOJA 3: ANÁLISIS DE LOOPS
+    ===================================================== */
+
+    const loopSheet =
+      workbook.addWorksheet(
+        "Análisis de Loops"
+      );
+
+    loopSheet.columns = [
+      {
+        header: "Loop / Sufijo",
+        key: "suffix",
+        width: 18,
+      },
+      {
+        header: "Estado del loop",
+        key: "loopStatus",
+        width: 27,
+      },
+      {
+        header: "¿Habilitado?",
+        key: "enabled",
+        width: 16,
+      },
+      {
+        header: "Total creado",
+        key: "total",
+        width: 16,
+      },
+      {
+        header: "Asignados",
+        key: "assigned",
+        width: 15,
+      },
+      {
+        header: "Disponibles",
+        key: "available",
+        width: 15,
+      },
+      {
+        header: "Anulados",
+        key: "void",
+        width: 15,
+      },
+      {
+        header: "Otros estados",
+        key: "other",
+        width: 17,
+      },
+      {
+        header: "% asignado",
+        key: "assignedPercentage",
+        width: 15,
+      },
+      {
+        header: "Cantidad prefijos",
+        key: "prefixCount",
+        width: 20,
+      },
+      {
+        header: "Primer prefijo",
+        key: "firstPrefix",
+        width: 18,
+      },
+      {
+        header: "Último prefijo",
+        key: "lastPrefix",
+        width: 18,
+      },
+      {
+        header: "Prefijos creados",
+        key: "prefixes",
+        width: 90,
+      },
+      {
+        header: "Primera secuencia",
+        key: "firstSequence",
+        width: 20,
+      },
+      {
+        header: "Última secuencia",
+        key: "lastSequence",
+        width: 20,
+      },
+      {
+        header: "Observación",
+        key: "observation",
+        width: 80,
+      },
+    ];
+
+    for (
+      const loop of
+      createdLoops
+    ) {
+      const prefixes = [
+        ...loop.prefixes,
+      ].sort((prefixA, prefixB) => {
+        const a =
+          prefixA ===
+            "SIN PREFIJO"
+            ? ""
+            : prefixA;
+
+        const b =
+          prefixB ===
+            "SIN PREFIJO"
+            ? ""
+            : prefixB;
+
+        return comparePrefixes(
+          a,
+          b
+        );
+      });
+
+      let loopStatus =
+        "SIN ASIGNACIONES";
+
+      let observation =
+        "No tiene tickets ASSIGNED y no debe ampliar el rango.";
+
+      if (
+        loop.total > 0 &&
+        loop.assigned ===
+        loop.total
+      ) {
+        loopStatus =
+          "COMPLETAMENTE ASIGNADO";
+
+        observation =
+          "Todos los tickets del loop están ASSIGNED.";
+      } else if (
+        loop.assigned > 0
+      ) {
+        loopStatus =
+          "PARCIALMENTE ASIGNADO";
+
+        observation =
+          "El loop queda habilitado. Los tickets AVAILABLE o VOID no pueden ganar.";
+      }
+
+      const row =
+        loopSheet.addRow({
+          suffix:
+            loop.suffix,
+          loopStatus,
+          enabled:
+            loop.assigned > 0
+              ? "SÍ"
+              : "NO",
+          total:
+            loop.total,
+          assigned:
+            loop.assigned,
+          available:
+            loop.available,
+          void:
+            loop.void,
+          other:
+            loop.other,
+          assignedPercentage:
+            loop.total > 0
+              ? loop.assigned /
+              loop.total
+              : 0,
+          prefixCount:
+            prefixes.length,
+          firstPrefix:
+            prefixes[0] || "",
+          lastPrefix:
+            prefixes[
+            prefixes.length - 1
+            ] || "",
+          prefixes:
+            prefixes.join(", "),
+          firstSequence:
+            loop.firstSequence ??
+            "",
+          lastSequence:
+            loop.lastSequence ??
+            "",
+          observation,
+        });
+
+      row.getCell(
+        "assignedPercentage"
+      ).numFmt = "0.00%";
+
+      const statusCell =
+        row.getCell(
+          "loopStatus"
+        );
+
+      const enabledCell =
+        row.getCell(
+          "enabled"
+        );
+
+      statusCell.font = {
+        bold: true,
+      };
+
+      enabledCell.font = {
+        bold: true,
+      };
+
+      if (loop.assigned === 0) {
+        statusCell.fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: {
+            argb: "FFFFC7CE",
+          },
+        };
+
+        statusCell.font.color = {
+          argb: "FF9C0006",
+        };
+
+        enabledCell.fill = {
+          ...statusCell.fill,
+        };
+
+        enabledCell.font.color = {
+          argb: "FF9C0006",
+        };
+      } else if (
+        loop.assigned ===
+        loop.total
+      ) {
+        statusCell.fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: {
+            argb: "FFC6EFCE",
+          },
+        };
+
+        statusCell.font.color = {
+          argb: "FF006100",
+        };
+
+        enabledCell.fill = {
+          ...statusCell.fill,
+        };
+
+        enabledCell.font.color = {
+          argb: "FF006100",
+        };
+      } else {
+        statusCell.fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: {
+            argb: "FFFFEB9C",
+          },
+        };
+
+        statusCell.font.color = {
+          argb: "FF9C6500",
+        };
+
+        enabledCell.fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: {
+            argb: "FFC6EFCE",
+          },
+        };
+
+        enabledCell.font.color = {
+          argb: "FF006100",
+        };
+      }
+    }
+
+    styleWorksheet(loopSheet);
+
+    /* =====================================================
+       HOJA 4: VÁLIDOS PARA SORTEO
+    ===================================================== */
+
+    const assignedSheet =
+      workbook.addWorksheet(
+        "Válidos para Sorteo"
+      );
+
+    assignedSheet.columns =
+      createTicketColumns();
+
+    addTicketRows(
+      assignedSheet,
+      assignedTickets,
+      true
+    );
+
+    styleWorksheet(
+      assignedSheet
+    );
+
+    assignedSheet
+      .getColumn("participa")
+      .eachCell(
+        {
+          includeEmpty: false,
+        },
+        (
+          cell,
+          rowNumber
+        ) => {
+          if (rowNumber > 1) {
+            cell.fill = {
+              type: "pattern",
+              pattern: "solid",
+              fgColor: {
+                argb: "FFC6EFCE",
+              },
+            };
+          }
+        }
+      );
+
+    /* =====================================================
+       HOJA 5: EXCLUIDOS DEL SORTEO
+    ===================================================== */
+
+    const excludedSheet =
+      workbook.addWorksheet(
+        "Excluidos del Sorteo"
+      );
+
+    excludedSheet.columns = [
+      ...createTicketColumns(),
+      {
+        header:
+          "Razón de exclusión",
+        key:
+          "exclusionReason",
+        width:
+          65,
+      },
+    ];
+
+    for (
+      const ticket of
+      excludedTickets
+    ) {
+      const status =
+        normalizeStatus(
+          ticket.status
+        );
+
+      const parts =
+        getNumberParts(
+          ticket.number
+        );
+
+      const loopEnabled =
+        parts.valid &&
+        enabledSuffixSet.has(
+          parts.suffix
+        );
+
+      let exclusionReason =
+        "Estado no válido para ganar.";
+
+      if (
+        status === "AVAILABLE"
+      ) {
+        exclusionReason =
+          loopEnabled
+            ? "AVAILABLE dentro de un loop habilitado. Está dentro del rango, pero no tiene propietario; si sale, debe repetirse."
+            : "AVAILABLE dentro de un loop sin asignaciones. No amplía el rango.";
+      } else if (
+        status === "VOID"
+      ) {
+        exclusionReason =
+          normalizeText(
+            ticket.voidReason
+          ) ||
+          "Ticket VOID. No puede ganar.";
+      }
+
+      const row =
+        excludedSheet.addRow({
+          id:
+            ticket.id,
+          number:
+            normalizeText(
+              ticket.number
+            ),
+          prefix:
+            parts.valid
+              ? parts.prefix ||
+              "SIN PREFIJO"
+              : "FORMATO INVÁLIDO",
+          suffix:
+            parts.valid
+              ? parts.suffix
+              : "",
+          loopEnabled:
+            loopEnabled
+              ? "SÍ"
+              : "NO",
+          code:
+            normalizeText(
+              ticket.code
+            ),
+          dni:
+            normalizeText(
+              ticket.dni
+            ),
+          email:
+            normalizeText(
+              ticket.email
+            ),
+          name:
+            normalizeText(
+              ticket.name
+            ),
+          status,
+          sequence:
+            ticket.sequence ?? "",
+          blockNumber:
+            ticket.blockNumber ?? "",
+          ticketIndex:
+            ticket.ticketIndex ?? "",
+          userId:
+            ticket.userId ?? "",
+          assignmentId:
+            normalizeText(
+              ticket.assignmentId
+            ),
+          assignedAt:
+            formatDate(
+              ticket.assignedAt
+            ),
+          voidedAt:
+            formatDate(
+              ticket.voidedAt
+            ),
+          voidReason:
+            normalizeText(
+              ticket.voidReason
+            ),
+          participa:
+            "NO",
+          exclusionReason,
+        });
+
+      styleStatusCell(
+        row.getCell("status"),
+        status
+      );
+
+      row.getCell(
+        "loopEnabled"
+      ).font = {
+        bold: true,
+        color: {
+          argb:
+            loopEnabled
+              ? "FF006100"
+              : "FF9C0006",
+        },
+      };
+
+      row.getCell(
+        "participa"
+      ).font = {
+        bold: true,
+        color: {
+          argb: "FF9C0006",
+        },
+      };
+
+      row.getCell(
+        "participa"
+      ).fill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: {
+          argb: "FFFFC7CE",
+        },
+      };
+
+      if (ticket.assignedAt) {
+        row.getCell(
+          "assignedAt"
+        ).numFmt =
+          "dd/mm/yyyy hh:mm:ss";
+      }
+
+      if (ticket.voidedAt) {
+        row.getCell(
+          "voidedAt"
+        ).numFmt =
+          "dd/mm/yyyy hh:mm:ss";
+      }
+    }
+
+    styleWorksheet(
+      excludedSheet
+    );
+
+    /* =====================================================
+       HOJA 6: RESUMEN POR DNI
+    ===================================================== */
+
+    const dniSummarySheet =
+      workbook.addWorksheet(
+        "Resumen por DNI"
+      );
+
+    dniSummarySheet.columns = [
+      {
+        header: "DNI",
+        key: "dni",
+        width: 16,
+      },
+      {
+        header: "Nombre",
+        key: "name",
+        width: 35,
+      },
+      {
+        header: "Emails",
+        key: "emails",
+        width: 45,
+      },
+      {
+        header:
+          "Cantidad de tickets",
+        key:
+          "quantity",
+        width:
+          22,
+      },
+      {
+        header:
+          "Cantidad de códigos",
+        key:
+          "codeQuantity",
+        width:
+          22,
+      },
+      {
+        header:
+          "Códigos de compra",
+        key:
+          "codes",
+        width:
+          45,
+      },
+      {
+        header:
+          "Tickets válidos",
+        key:
+          "tickets",
+        width:
+          100,
+      },
+      {
+        header:
+          "Primer ticket",
+        key:
+          "firstTicket",
+        width:
+          18,
+      },
+      {
+        header:
+          "Último ticket",
+        key:
+          "lastTicket",
+        width:
+          18,
+      },
+      {
+        header:
+          "Primer loop",
+        key:
+          "firstLoop",
+        width:
+          15,
+      },
+      {
+        header:
+          "Último loop",
+        key:
+          "lastLoop",
+        width:
+          15,
+      },
+    ];
+
+    const dniMap =
+      new Map();
+
+    for (
+      const ticket of
+      assignedTickets
+    ) {
+      const dni =
+        normalizeText(
+          ticket.dni
+        ) || "SIN_DNI";
+
+      if (!dniMap.has(dni)) {
+        dniMap.set(dni, {
+          dni,
+          names: new Set(),
+          emails: new Set(),
+          codes: new Set(),
+          tickets: [],
+          suffixes: [],
+        });
+      }
+
+      const participant =
+        dniMap.get(dni);
+
+      if (
+        normalizeText(
+          ticket.name
+        )
+      ) {
+        participant.names.add(
+          normalizeText(
+            ticket.name
+          )
+        );
+      }
+
+      if (
+        normalizeText(
+          ticket.email
+        )
+      ) {
+        participant.emails.add(
+          normalizeText(
+            ticket.email
+          )
+        );
+      }
+
+      if (
+        normalizeText(
+          ticket.code
+        )
+      ) {
+        participant.codes.add(
+          normalizeText(
+            ticket.code
+          ).toUpperCase()
+        );
+      }
+
+      participant.tickets.push(
+        normalizeText(
+          ticket.number
+        )
+      );
+
+      const parts =
+        getNumberParts(
+          ticket.number
+        );
+
+      if (parts.valid) {
+        participant.suffixes.push(
+          parts.suffix
+        );
+      }
+    }
+
+    const dniSummaries = [
+      ...dniMap.values(),
+    ].sort(
+      (
+        participantA,
+        participantB
+      ) => {
+        if (
+          participantB
+            .tickets.length !==
+          participantA
+            .tickets.length
+        ) {
+          return (
+            participantB
+              .tickets.length -
+            participantA
+              .tickets.length
+          );
+        }
+
+        return participantA
+          .dni
+          .localeCompare(
+            participantB.dni
+          );
+      }
+    );
+
+    for (
+      const participant of
+      dniSummaries
+    ) {
+      const suffixes = [
+        ...participant.suffixes,
+      ].sort(
+        (a, b) => a - b
+      );
+
+      dniSummarySheet.addRow({
+        dni:
+          participant.dni,
+        name:
+          [
+            ...participant.names,
+          ].join(" / "),
+        emails:
+          [
+            ...participant.emails,
+          ].join(" / "),
+        quantity:
+          participant.tickets
+            .length,
+        codeQuantity:
+          participant.codes.size,
+        codes:
+          [
+            ...participant.codes,
+          ].join(", "),
+        tickets:
+          participant.tickets
+            .join(", "),
+        firstTicket:
+          participant.tickets[0] ||
+          "",
+        lastTicket:
+          participant.tickets[
+          participant.tickets
+            .length - 1
+          ] || "",
+        firstLoop:
+          suffixes[0] ?? "",
+        lastLoop:
+          suffixes[
+          suffixes.length - 1
+          ] ?? "",
+      });
+    }
+
+    styleWorksheet(
+      dniSummarySheet
+    );
+
+    /* =====================================================
+       HOJA 7: RESUMEN POR CÓDIGO
+    ===================================================== */
+
+    const codeSummarySheet =
+      workbook.addWorksheet(
+        "Resumen por Código"
+      );
+
+    codeSummarySheet.columns = [
+      {
+        header: "Código",
+        key: "code",
+        width: 18,
+      },
+      {
+        header: "DNI asociados",
+        key: "dnis",
+        width: 35,
+      },
+      {
+        header: "Nombres",
+        key: "names",
+        width: 45,
+      },
+      {
+        header: "Emails",
+        key: "emails",
+        width: 45,
+      },
+      {
+        header:
+          "Tickets asignados",
+        key:
+          "assignedQuantity",
+        width:
+          22,
+      },
+      {
+        header:
+          "Tickets válidos",
+        key:
+          "tickets",
+        width:
+          100,
+      },
+      {
+        header:
+          "Primer loop",
+        key:
+          "firstLoop",
+        width:
+          15,
+      },
+      {
+        header:
+          "Último loop",
+        key:
+          "lastLoop",
+        width:
+          15,
+      },
+      {
+        header:
+          "Assignment IDs",
+        key:
+          "assignmentIds",
+        width:
+          60,
+      },
+    ];
+
+    const codeMap =
+      new Map();
+
+    for (
+      const ticket of
+      assignedTickets
+    ) {
+      const ticketCode =
+        normalizeText(
+          ticket.code
+        ).toUpperCase() ||
+        "SIN_CODIGO";
+
+      if (
+        !codeMap.has(
+          ticketCode
+        )
+      ) {
+        codeMap.set(
+          ticketCode,
+          {
+            code:
+              ticketCode,
+            dnis:
+              new Set(),
+            names:
+              new Set(),
+            emails:
+              new Set(),
+            assignmentIds:
+              new Set(),
+            tickets: [],
+            suffixes: [],
+          }
+        );
+      }
+
+      const group =
+        codeMap.get(
+          ticketCode
+        );
+
+      if (
+        normalizeText(
+          ticket.dni
+        )
+      ) {
+        group.dnis.add(
+          normalizeText(
+            ticket.dni
+          )
+        );
+      }
+
+      if (
+        normalizeText(
+          ticket.name
+        )
+      ) {
+        group.names.add(
+          normalizeText(
+            ticket.name
+          )
+        );
+      }
+
+      if (
+        normalizeText(
+          ticket.email
+        )
+      ) {
+        group.emails.add(
+          normalizeText(
+            ticket.email
+          )
+        );
+      }
+
+      if (
+        normalizeText(
+          ticket.assignmentId
+        )
+      ) {
+        group.assignmentIds.add(
+          normalizeText(
+            ticket.assignmentId
+          )
+        );
+      }
+
+      group.tickets.push(
+        normalizeText(
+          ticket.number
+        )
+      );
+
+      const parts =
+        getNumberParts(
+          ticket.number
+        );
+
+      if (parts.valid) {
+        group.suffixes.push(
+          parts.suffix
+        );
+      }
+    }
+
+    const codeSummaries = [
+      ...codeMap.values(),
+    ].sort(
+      (groupA, groupB) => {
+        if (
+          groupB.tickets.length !==
+          groupA.tickets.length
+        ) {
+          return (
+            groupB.tickets.length -
+            groupA.tickets.length
+          );
+        }
+
+        return groupA.code
+          .localeCompare(
+            groupB.code
+          );
+      }
+    );
+
+    for (
+      const group of
+      codeSummaries
+    ) {
+      const suffixes = [
+        ...group.suffixes,
+      ].sort(
+        (a, b) => a - b
+      );
+
+      codeSummarySheet.addRow({
+        code:
+          group.code,
+        dnis:
+          [
+            ...group.dnis,
+          ].join(", "),
+        names:
+          [
+            ...group.names,
+          ].join(" / "),
+        emails:
+          [
+            ...group.emails,
+          ].join(" / "),
+        assignedQuantity:
+          group.tickets.length,
+        tickets:
+          group.tickets.join(
+            ", "
+          ),
+        firstLoop:
+          suffixes[0] ?? "",
+        lastLoop:
+          suffixes[
+          suffixes.length - 1
+          ] ?? "",
+        assignmentIds:
+          [
+            ...group.assignmentIds,
+          ].join(", "),
+      });
+    }
+
+    styleWorksheet(
+      codeSummarySheet
+    );
+
+    /* =====================================================
+       HOJA 8: AUDITORÍA
+    ===================================================== */
+
+    const auditSheet =
+      workbook.addWorksheet(
+        "Auditoría"
+      );
+
+    auditSheet.columns = [
+      {
+        header:
+          "Tipo de validación",
+        key:
+          "validation",
+        width:
+          42,
+      },
+      {
+        header:
+          "Cantidad",
+        key:
+          "quantity",
+        width:
+          15,
+      },
+      {
+        header:
+          "Resultado",
+        key:
+          "result",
+        width:
+          18,
+      },
+      {
+        header:
+          "Detalle",
+        key:
+          "detail",
+        width:
+          100,
+      },
+    ];
+
+    const totalClassified =
+      totalAssigned +
+      totalAvailable +
+      totalVoid +
+      totalOtherStatus;
+
+    const auditRows = [
+      {
+        validation:
+          "Números duplicados",
+        quantity:
+          duplicatedNumbers.length,
+        result:
+          duplicatedNumbers.length ===
+            0
+            ? "CORRECTO"
+            : "REVISAR",
+        detail:
+          duplicatedNumbers.length ===
+            0
+            ? "No existen números repetidos."
+            : duplicatedNumbers
+              .map(
+                (item) =>
+                  `${item.number} (${item.quantity} veces)`
+              )
+              .join(", "),
+      },
+      {
+        validation:
+          "Números con formato inválido",
+        quantity:
+          invalidNumberFormatTickets.length,
+        result:
+          invalidNumberFormatTickets.length ===
+            0
+            ? "CORRECTO"
+            : "REVISAR",
+        detail:
+          invalidNumberFormatTickets.length ===
+            0
+            ? "Todos los números tienen prefijo y sufijo válidos."
+            : invalidNumberFormatTickets
+              .map(
+                (item) =>
+                  item.number
+              )
+              .join(", "),
+      },
+      {
+        validation:
+          "Loops sin asignaciones",
+        quantity:
+          unassignedLoops.length,
+        result:
+          "INFORMATIVO",
+        detail:
+          unassignedLoops.length ===
+            0
+            ? "Todos los loops tienen al menos un ASSIGNED."
+            : `No amplían el rango: ${unassignedLoops
+              .map(
+                (loop) =>
+                  loop.suffix
+              )
+              .join(", ")}`,
+      },
+      {
+        validation:
+          "Disponibles dentro de loops habilitados",
+        quantity:
+          availableInsideEnabledLoops.length,
+        result:
+          availableInsideEnabledLoops.length ===
+            0
+            ? "CORRECTO"
+            : "INFORMATIVO",
+        detail:
+          availableInsideEnabledLoops.length ===
+            0
+            ? "No existen AVAILABLE dentro del rango."
+            : "Si uno de estos números sale, debe repetirse el sorteo.",
+      },
+      {
+        validation:
+          "Asignados sin DNI",
+        quantity:
+          assignedWithoutDni.length,
+        result:
+          assignedWithoutDni.length ===
+            0
+            ? "CORRECTO"
+            : "REVISAR",
+        detail:
+          assignedWithoutDni.length ===
+            0
+            ? "Todos los ASSIGNED tienen DNI."
+            : assignedWithoutDni
+              .map(
+                (item) =>
+                  item.number
+              )
+              .join(", "),
+      },
+      {
+        validation:
+          "Asignados sin código",
+        quantity:
+          assignedWithoutCode.length,
+        result:
+          assignedWithoutCode.length ===
+            0
+            ? "CORRECTO"
+            : "REVISAR",
+        detail:
+          assignedWithoutCode.length ===
+            0
+            ? "Todos los ASSIGNED tienen código."
+            : assignedWithoutCode
+              .map(
+                (item) =>
+                  item.number
+              )
+              .join(", "),
+      },
+      {
+        validation:
+          "Asignados sin assignmentId",
+        quantity:
+          assignedWithoutAssignmentId.length,
+        result:
+          assignedWithoutAssignmentId.length ===
+            0
+            ? "CORRECTO"
+            : "REVISAR",
+        detail:
+          assignedWithoutAssignmentId.length ===
+            0
+            ? "Todos los ASSIGNED tienen trazabilidad."
+            : assignedWithoutAssignmentId
+              .map(
+                (item) =>
+                  item.number
+              )
+              .join(", "),
+      },
+      {
+        validation:
+          "Asignados sin userId",
+        quantity:
+          assignedWithoutUserId.length,
+        result:
+          assignedWithoutUserId.length ===
+            0
+            ? "CORRECTO"
+            : "REVISAR",
+        detail:
+          assignedWithoutUserId.length ===
+            0
+            ? "Todos los ASSIGNED tienen userId."
+            : assignedWithoutUserId
+              .map(
+                (item) =>
+                  item.number
+              )
+              .join(", "),
+      },
+      {
+        validation:
+          "Asignados sin assignedAt",
+        quantity:
+          assignedWithoutAssignedAt.length,
+        result:
+          assignedWithoutAssignedAt.length ===
+            0
+            ? "CORRECTO"
+            : "REVISAR",
+        detail:
+          assignedWithoutAssignedAt.length ===
+            0
+            ? "Todos los ASSIGNED tienen fecha."
+            : assignedWithoutAssignedAt
+              .map(
+                (item) =>
+                  item.number
+              )
+              .join(", "),
+      },
+      {
+        validation:
+          "Disponibles con datos de propietario",
+        quantity:
+          availableWithOwnerData.length,
+        result:
+          availableWithOwnerData.length ===
+            0
+            ? "CORRECTO"
+            : "REVISAR",
+        detail:
+          availableWithOwnerData.length ===
+            0
+            ? "Los AVAILABLE no tienen datos de propietario."
+            : availableWithOwnerData
+              .map(
+                (item) =>
+                  `${item.number} - DNI: ${item.dni || "vacío"} - Código: ${item.code || "vacío"}`
+              )
+              .join(" | "),
+      },
+      {
+        validation:
+          "Coincidencia de total",
+        quantity:
+          totalClassified,
+        result:
+          totalClassified ===
+            totalTickets
+            ? "CORRECTO"
+            : "REVISAR",
+        detail:
+          `Total BD: ${totalTickets}. Total clasificado: ${totalClassified}.`,
+      },
+      {
+        validation:
+          "Límite operativo",
+        quantity:
+          lastEnabledLoop?.suffix ??
+          0,
+        result:
+          lastEnabledLoop
+            ? "CORRECTO"
+            : "REVISAR",
+        detail:
+          lastEnabledLoop
+            ? `Configurar el sorteo hasta el sufijo/loop ${lastEnabledLoop.suffix}.`
+            : "No existe ningún loop con ASSIGNED.",
+      },
+    ];
+
+    for (
+      const audit of
+      auditRows
+    ) {
+      const row =
+        auditSheet.addRow(
+          audit
+        );
+
+      const resultCell =
+        row.getCell(
+          "result"
+        );
+
+      resultCell.font = {
+        bold: true,
+      };
+
+      if (
+        audit.result ===
+        "CORRECTO"
+      ) {
+        resultCell.fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: {
+            argb: "FFC6EFCE",
+          },
+        };
+
+        resultCell.font.color = {
+          argb: "FF006100",
+        };
+      } else if (
+        audit.result ===
+        "INFORMATIVO"
+      ) {
+        resultCell.fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: {
+            argb: "FFFFEB9C",
+          },
+        };
+
+        resultCell.font.color = {
+          argb: "FF9C6500",
+        };
+      } else {
+        resultCell.fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: {
+            argb: "FFFFC7CE",
+          },
+        };
+
+        resultCell.font.color = {
+          argb: "FF9C0006",
+        };
+      }
+    }
+
+    styleWorksheet(
+      auditSheet
+    );
+
+    /* =====================================================
+       8. CONFIGURACIÓN DE IMPRESIÓN
+    ===================================================== */
+
+    [
+      drawConfigSheet,
+      loopSheet,
+      assignedSheet,
+      excludedSheet,
+      dniSummarySheet,
+      codeSummarySheet,
+      auditSheet,
+    ].forEach((sheet) => {
+      sheet.pageSetup = {
+        orientation:
+          "landscape",
+        fitToPage:
+          true,
+        fitToWidth:
+          1,
+        fitToHeight:
+          0,
+        paperSize:
+          9,
+      };
+
+      sheet.headerFooter
+        .oddFooter =
+        "Página &P de &N - Generado por JLSystem";
+    });
+
+    summarySheet.pageSetup = {
+      orientation:
+        "portrait",
+      fitToPage:
+        true,
+      fitToWidth:
+        1,
+      fitToHeight:
+        0,
+      paperSize:
+        9,
+    };
+
+    summarySheet.headerFooter
+      .oddFooter =
+      "Página &P de &N - Generado por JLSystem";
+
+    /* =====================================================
+       9. ENVIAR EXCEL
+    ===================================================== */
+
+    const safeEventName =
+      String(
+        event.name || "evento"
+      )
+        .normalize("NFD")
+        .replace(
+          /[\u0300-\u036f]/g,
+          ""
+        )
+        .replace(
+          /[^a-zA-Z0-9_-]+/g,
+          "_"
+        )
+        .replace(
+          /^_+|_+$/g,
+          ""
+        );
+
+    const filterSuffix =
+      code
+        ? `_codigo_${String(
+          code
+        )
+          .trim()
+          .toUpperCase()
+          .replace(
+            /[^A-Z0-9_-]/g,
+            ""
+          )}`
+        : "";
+
+    const filename =
+      `reporte_completo_${safeEventName}` +
+      `_evento_${eventId}` +
+      `${filterSuffix}.xlsx`;
+
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
+
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${filename}"`
+    );
+
+    await workbook.xlsx.write(
+      res
+    );
+
+    return res.end();
+  } catch (error) {
+    console.error(
+      "Error al exportar Excel:",
+      error
+    );
+
+    if (!res.headersSent) {
+      return res.status(500).json({
+        error:
+          "Error interno al exportar Excel",
+        details:
+          error.message,
+      });
+    }
+
+    return res.end();
+  }
+};
