@@ -1,189 +1,625 @@
 // services/autoEnroll.service.js
+
 const { Op } = require("sequelize");
+
 const Client = require("../models/client");
 const User = require("../models/user");
 const Event = require("../models/event");
 const Plan = require("../models/plan");
 const Subscription = require("../models/subscription");
 
-const genCode = () => Math.random().toString(36).slice(2, 8).toUpperCase();
+const genCode = () =>
+  Math.random().toString(36).slice(2, 8).toUpperCase();
 
-/** Helpers **/
+/**
+ * Helpers
+ */
 function pickLocation(c = {}) {
-  // Escoge la mejor “dirección/ubicación” disponible del cliente
   const candidates = [
     c.address,
     c.location,
     c.address1,
     c.addressLine1,
-    [c.street, c.city, c.district].filter(Boolean).join(", "),
+    [c.street, c.city, c.district]
+      .filter(Boolean)
+      .join(", "),
   ]
-    .map((v) => (typeof v === "string" ? v.trim() : ""))
+    .map((v) =>
+      typeof v === "string"
+        ? v.trim()
+        : ""
+    )
     .filter(Boolean);
 
   return candidates[0] || "";
 }
 
 function eventUnitPrice(ev = {}) {
-  // Ajusta estos nombres si tu modelo de Evento usa otro campo
   const priceLike =
-    ev.price ?? ev.ticketPrice ?? ev.amount ?? ev.cost ?? ev.basePrice ?? 0;
+    ev.price ??
+    ev.ticketPrice ??
+    ev.amount ??
+    ev.cost ??
+    ev.basePrice ??
+    0;
+
   const n = Number(priceLike);
-  return Number.isFinite(n) ? n : 0;
+
+  return Number.isFinite(n)
+    ? n
+    : 0;
 }
 
 /**
- * Enrola a TODOS los suscriptores vigentes en un evento dado.
+ * =========================================================
+ * Enrola a TODOS los suscriptores vigentes en un evento dado
+ * =========================================================
  */
 async function autoEnrollSubscribersForEvent(eventId) {
-  const event = await Event.findByPk(eventId);
-  if (!event) return;
-  if (!["subs_only", "subs_and_public"].includes(event.accessType)) return;
+  try {
+    const event =
+      await Event.findByPk(eventId);
 
-  const anchor =
-    (event.autoEnrollAnchor || "event_start") === "now"
-      ? new Date()
-      : new Date(event.startDate);
+    if (!event) {
+      console.log(
+        `[AUTO-ENROLL] Evento ${eventId} no encontrado`
+      );
 
-  const subs = await Subscription.findAll({
-    where: {
-      startAt: { [Op.lte]: anchor },
-      endAt: { [Op.gte]: anchor },
-      status: { [Op.in]: ["active", "canceled_grace"] },
-      paymentValidated: true,
-    },
-    include: [{ model: Client }, { model: Plan }],
-  });
-  if (!subs.length) return;
+      return;
+    }
 
-  const nowIso = new Date().toISOString();
-  const ticketsForSub = Math.max(1, Number(event.ticketsPerSlot || 1));
-  const unit = eventUnitPrice(event);
-  const totalPerUser = unit * ticketsForSub;
+    if (
+      ![
+        "subs_only",
+        "subs_and_public",
+      ].includes(event.accessType)
+    ) {
+      return;
+    }
 
-  const rows = subs
-    .map((s) => {
-      const c = s.Client || {};
-      if (!c || !c.dni) return null;
+    const anchor =
+      (event.autoEnrollAnchor ||
+        "event_start") === "now"
+        ? new Date()
+        : new Date(event.startDate);
 
-      return {
-        firstName: c.firstName || "",
-        lastName: c.lastName || "",
-        dni: String(c.dni),
-        phone: c.phone || "",
-        location: pickLocation(c),
+    if (
+      Number.isNaN(anchor.getTime())
+    ) {
+      console.error(
+        `[AUTO-ENROLL] Evento ${eventId} tiene una fecha inválida`
+      );
 
-        amountPaid: totalPerUser, // 👈 precio del evento × tickets
-        partialAmountPaid: 0,
-        paymentImage: null,
-        hasPaid: unit > 0, // 👈 marcado como pagado (beneficio de suscripción)
+      return;
+    }
 
-        status: true, // confirmado
-        ticketsBought: ticketsForSub,
-        code: genCode(),
-        eventId: event.id,
+    /**
+     * IMPORTANTE:
+     * Las asociaciones Subscription -> Client
+     * y Subscription -> Plan usan alias.
+     */
+    const subs =
+      await Subscription.findAll({
+        where: {
+          startAt: {
+            [Op.lte]: anchor,
+          },
 
-        isSubscriber: true,
-        isFromSubscription: true,
-        subsUpdatedAt: new Date(),
-        subIdSnapshot: s.id,
-        autoNote: `Auto-inscrito por suscripción (plan: ${
-          s.Plan?.code || s.Plan?.name || "—"
-        }) el ${nowIso}. Evento: ${
-          event.eventCode || event.id
-        }. Precio: ${unit}`,
+          endAt: {
+            [Op.gt]: anchor,
+          },
 
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      };
-    })
-    .filter(Boolean);
+          status: {
+            [Op.in]: [
+              "active",
+              "canceled_grace",
+            ],
+          },
 
-  if (!rows.length) return;
+          paymentValidated: true,
+        },
 
-  // Requiere índice único (eventId, dni) para evitar duplicados
-  await User.bulkCreate(rows, { ignoreDuplicates: true });
+        include: [
+          {
+            model: Client,
+            as: "client",
+            required: true,
+          },
+
+          {
+            model: Plan,
+            as: "plan",
+            required: false,
+          },
+        ],
+      });
+
+    if (!subs.length) {
+      console.log(
+        `[AUTO-ENROLL] No hay suscriptores vigentes para evento ${eventId}`
+      );
+
+      return;
+    }
+
+    const now =
+      new Date();
+
+    const nowIso =
+      now.toISOString();
+
+    const ticketsForSub =
+      Math.max(
+        1,
+        Number(
+          event.ticketsPerSlot || 1
+        )
+      );
+
+    const unit =
+      eventUnitPrice(event);
+
+    const totalPerUser =
+      unit * ticketsForSub;
+
+    const rows = subs
+      .map((subscription) => {
+        /**
+         * CORREGIDO:
+         * antes: subscription.Client
+         * ahora: subscription.client
+         */
+        const client =
+          subscription.client;
+
+        if (
+          !client ||
+          !client.dni
+        ) {
+          return null;
+        }
+
+        const plan =
+          subscription.plan;
+
+        return {
+          firstName:
+            client.firstName || "",
+
+          lastName:
+            client.lastName || "",
+
+          dni:
+            String(client.dni),
+
+          phone:
+            client.phone || "",
+
+          location:
+            pickLocation(client),
+
+          amountPaid:
+            totalPerUser,
+
+          partialAmountPaid:
+            0,
+
+          paymentImage:
+            null,
+
+          /**
+           * Conservamos tu lógica actual:
+           * si el evento tiene precio > 0,
+           * el beneficio se registra como pagado.
+           */
+          hasPaid:
+            unit > 0,
+
+          status:
+            true,
+
+          ticketsBought:
+            ticketsForSub,
+
+          code:
+            genCode(),
+
+          eventId:
+            event.id,
+
+          isSubscriber:
+            true,
+
+          isFromSubscription:
+            true,
+
+          subsUpdatedAt:
+            now,
+
+          subIdSnapshot:
+            subscription.id,
+
+          autoNote:
+            `Auto-inscrito por suscripción (plan: ${plan?.code ||
+            plan?.name ||
+            "—"
+            }) el ${nowIso}. Evento: ${event.eventCode ||
+            event.id
+            }. Precio: ${unit}`,
+
+          createdAt:
+            now,
+
+          updatedAt:
+            now,
+        };
+      })
+      .filter(Boolean);
+
+    if (!rows.length) {
+      return;
+    }
+
+    /**
+     * Requiere índice UNIQUE(eventId, dni)
+     * para que ignoreDuplicates funcione
+     * correctamente como protección real.
+     */
+    await User.bulkCreate(
+      rows,
+      {
+        ignoreDuplicates: true,
+      }
+    );
+
+    console.log(
+      `[AUTO-ENROLL] Evento ${eventId}: procesados ${rows.length} suscriptores`
+    );
+  } catch (error) {
+    console.error(
+      `[AUTO-ENROLL] Error auto-enrolando suscriptores para evento ${eventId}:`,
+      error
+    );
+
+    throw error;
+  }
 }
 
 /**
- * Enrola a UN cliente en todos los eventos elegibles.
+ * =========================================================
+ * Enrola a UN cliente en todos los eventos elegibles
+ * =========================================================
  */
-async function autoEnrollSubscriberIntoEligibleEvents(clientId) {
-  const client = await Client.findByPk(clientId);
-  if (!client || !client.dni) return;
+async function autoEnrollSubscriberIntoEligibleEvents(
+  clientId
+) {
+  try {
+    const parsedClientId =
+      Number(clientId);
 
-  const now = new Date();
+    if (
+      !Number.isInteger(
+        parsedClientId
+      ) ||
+      parsedClientId <= 0
+    ) {
+      console.error(
+        "[AUTO-ENROLL] clientId inválido:",
+        clientId
+      );
 
-  const sub = await Subscription.findOne({
-    where: {
-      clientId,
-      paymentValidated: true,
-      startAt: { [Op.lte]: now },
-      endAt: { [Op.gte]: now },
-      status: { [Op.in]: ["active", "canceled_grace"] },
-    },
-    include: [{ model: Plan }],
-    order: [
-      ["endAt", "DESC"],
-      ["createdAt", "DESC"],
-    ],
-  });
-  if (!sub) return;
+      return;
+    }
 
-  const events = await Event.findAll({
-    where: {
-      accessType: { [Op.in]: ["subs_only", "subs_and_public"] },
-    },
-  });
-  if (!events.length) return;
+    const client =
+      await Client.findByPk(
+        parsedClientId
+      );
 
-  const nowIso = now.toISOString();
-  const rows = [];
+    if (
+      !client ||
+      !client.dni
+    ) {
+      console.log(
+        `[AUTO-ENROLL] Cliente ${parsedClientId} no encontrado o sin DNI`
+      );
 
-  for (const ev of events) {
-    const anchor =
-      (ev.autoEnrollAnchor || "event_start") === "now"
-        ? now
-        : new Date(ev.startDate);
-    if (!(new Date(sub.startAt) <= anchor && anchor <= new Date(sub.endAt)))
-      continue;
+      return;
+    }
 
-    const ticketsForSub = Math.max(1, Number(ev.ticketsPerSlot || 1));
-    const unit = eventUnitPrice(ev);
-    const totalPerUser = unit * ticketsForSub;
+    const now =
+      new Date();
 
-    rows.push({
-      firstName: client.firstName || "",
-      lastName: client.lastName || "",
-      dni: String(client.dni),
-      phone: client.phone || "",
-      location: pickLocation(client),
+    /**
+     * Buscar SOLO una suscripción
+     * realmente vigente en este momento.
+     *
+     * IMPORTANTE:
+     * Una renovación futura puede tener
+     * status active después de validar pago,
+     * pero NO debe otorgar beneficios todavía.
+     *
+     * Por eso usamos:
+     *
+     * startAt <= now
+     * endAt   > now
+     */
+    const sub =
+      await Subscription.findOne({
+        where: {
+          clientId:
+            parsedClientId,
 
-      amountPaid: totalPerUser, // 👈 precio del evento × tickets
-      partialAmountPaid: 0,
-      paymentImage: null,
-      hasPaid: unit > 0, // 👈 marcado como pagado
+          paymentValidated:
+            true,
 
-      status: true,
-      ticketsBought: ticketsForSub,
-      code: genCode(),
-      eventId: ev.id,
+          startAt: {
+            [Op.lte]:
+              now,
+          },
 
-      isSubscriber: true,
-      isFromSubscription: true,
-      subsUpdatedAt: now,
-      subIdSnapshot: sub.id,
-      autoNote: `Auto-inscrito por suscripción (plan: ${
-        sub.Plan?.code || sub.Plan?.name || "—"
-      }) el ${nowIso}. Evento: ${ev.eventCode || ev.id}. Precio: ${unit}`,
+          endAt: {
+            [Op.gt]:
+              now,
+          },
 
-      createdAt: now,
-      updatedAt: now,
-    });
+          status: {
+            [Op.in]: [
+              "active",
+              "canceled_grace",
+            ],
+          },
+        },
+
+        include: [
+          {
+            model: Plan,
+            as: "plan",
+            required: false,
+          },
+        ],
+
+        order: [
+          ["endAt", "DESC"],
+          ["createdAt", "DESC"],
+          ["id", "DESC"],
+        ],
+      });
+
+    if (!sub) {
+      console.log(
+        `[AUTO-ENROLL] Cliente ${parsedClientId} no tiene suscripción vigente`
+      );
+
+      return;
+    }
+
+    /**
+     * CORREGIDO:
+     * ahora la relación es sub.plan
+     */
+    const plan =
+      sub.plan;
+
+    /**
+     * Eventos a los que los suscriptores
+     * pueden acceder.
+     */
+    const events =
+      await Event.findAll({
+        where: {
+          accessType: {
+            [Op.in]: [
+              "subs_only",
+              "subs_and_public",
+            ],
+          },
+        },
+      });
+
+    if (!events.length) {
+      console.log(
+        "[AUTO-ENROLL] No existen eventos elegibles"
+      );
+
+      return;
+    }
+
+    const nowIso =
+      now.toISOString();
+
+    const rows = [];
+
+    const subscriptionStart =
+      new Date(sub.startAt);
+
+    const subscriptionEnd =
+      new Date(sub.endAt);
+
+    if (
+      Number.isNaN(
+        subscriptionStart.getTime()
+      ) ||
+      Number.isNaN(
+        subscriptionEnd.getTime()
+      )
+    ) {
+      console.error(
+        `[AUTO-ENROLL] Suscripción ${sub.id} tiene fechas inválidas`
+      );
+
+      return;
+    }
+
+    for (const ev of events) {
+      const anchor =
+        (ev.autoEnrollAnchor ||
+          "event_start") ===
+          "now"
+          ? now
+          : new Date(
+            ev.startDate
+          );
+
+      if (
+        Number.isNaN(
+          anchor.getTime()
+        )
+      ) {
+        console.warn(
+          `[AUTO-ENROLL] Evento ${ev.id} ignorado por startDate inválido`
+        );
+
+        continue;
+      }
+
+      /**
+       * El beneficio aplica solamente si
+       * el evento cae dentro de la vigencia
+       * de la suscripción.
+       *
+       * Usamos:
+       *
+       * start <= anchor < end
+       *
+       * para evitar que dos suscripciones
+       * consecutivas sean consideradas vigentes
+       * exactamente en el mismo endAt/startAt.
+       */
+      const subscriptionCoversEvent =
+        subscriptionStart <=
+        anchor &&
+        anchor <
+        subscriptionEnd;
+
+      if (
+        !subscriptionCoversEvent
+      ) {
+        continue;
+      }
+
+      const ticketsForSub =
+        Math.max(
+          1,
+          Number(
+            ev.ticketsPerSlot ||
+            1
+          )
+        );
+
+      const unit =
+        eventUnitPrice(ev);
+
+      const totalPerUser =
+        unit *
+        ticketsForSub;
+
+      rows.push({
+        firstName:
+          client.firstName ||
+          "",
+
+        lastName:
+          client.lastName ||
+          "",
+
+        dni:
+          String(
+            client.dni
+          ),
+
+        phone:
+          client.phone ||
+          "",
+
+        location:
+          pickLocation(
+            client
+          ),
+
+        amountPaid:
+          totalPerUser,
+
+        partialAmountPaid:
+          0,
+
+        paymentImage:
+          null,
+
+        hasPaid:
+          unit > 0,
+
+        status:
+          true,
+
+        ticketsBought:
+          ticketsForSub,
+
+        code:
+          genCode(),
+
+        eventId:
+          ev.id,
+
+        isSubscriber:
+          true,
+
+        isFromSubscription:
+          true,
+
+        subsUpdatedAt:
+          now,
+
+        subIdSnapshot:
+          sub.id,
+
+        autoNote:
+          `Auto-inscrito por suscripción (plan: ${plan?.code ||
+          plan?.name ||
+          "—"
+          }) el ${nowIso}. Evento: ${ev.eventCode ||
+          ev.id
+          }. Precio: ${unit}`,
+
+        createdAt:
+          now,
+
+        updatedAt:
+          now,
+      });
+    }
+
+    if (!rows.length) {
+      console.log(
+        `[AUTO-ENROLL] Cliente ${parsedClientId}: ningún evento cae dentro de su vigencia`
+      );
+
+      return;
+    }
+
+    /**
+     * No genera duplicados si ya existe
+     * el mismo DNI dentro del evento.
+     */
+    await User.bulkCreate(
+      rows,
+      {
+        ignoreDuplicates:
+          true,
+      }
+    );
+
+    console.log(
+      `[AUTO-ENROLL] Cliente ${parsedClientId}: procesados ${rows.length} eventos`
+    );
+  } catch (error) {
+    console.error(
+      `[AUTO-ENROLL] Error auto-enrolando cliente ${clientId}:`,
+      error
+    );
+
+    throw error;
   }
-
-  if (!rows.length) return;
-  await User.bulkCreate(rows, { ignoreDuplicates: true });
 }
 
 module.exports = {
