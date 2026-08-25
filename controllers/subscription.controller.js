@@ -26,41 +26,119 @@ const {
 const SUBSCRIPTION_RENEWAL_WINDOW_DAYS = 10;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
+// ======================================================
+// HELPER:
+// LÍMITE DE DUPLICACIONES SEGÚN PLAN
+// ======================================================
+
+function getDuplicationLimitByPlan(plan) {
+
+  const interval =
+    String(
+      plan?.interval || ""
+    )
+      .trim()
+      .toLowerCase();
+
+
+  switch (interval) {
+
+    case "month":
+      return 1;
+
+    case "quarter":
+      return 3;
+
+    case "semester":
+      return 6;
+
+    case "year":
+      return 12;
+
+    default:
+      return 0;
+  }
+}
+
+
 /**
- * Crear suscripción: queda pendiente de validación
+ * Crear suscripción:
+ * queda pendiente de validación.
  */
 exports.create = async (req, res) => {
-  const transaction = await Subscription.sequelize.transaction();
+
+  const transaction =
+    await Subscription.sequelize.transaction();
+
 
   try {
+
     const {
       clientId,
       planId,
       planCode,
     } = req.body;
 
-    const parsedClientId = Number(clientId);
+
+    // ==================================================
+    // 1. VALIDAR CLIENT ID
+    // ==================================================
+
+    const parsedClientId =
+      Number(
+        clientId
+      );
+
 
     if (
-      !Number.isInteger(parsedClientId) ||
+      !Number.isInteger(
+        parsedClientId
+      ) ||
       parsedClientId <= 0
     ) {
+
       await transaction.rollback();
 
-      return res.status(400).json({
-        message: "clientId es obligatorio y debe ser válido",
-        code: "INVALID_CLIENT_ID",
-      });
+
+      return res
+        .status(400)
+        .json({
+          message:
+            "clientId es obligatorio y debe ser válido",
+
+          code:
+            "INVALID_CLIENT_ID",
+        });
     }
 
-    if (!planId && !planCode) {
+
+    // ==================================================
+    // 2. VALIDAR PLAN
+    // ==================================================
+
+    if (
+      !planId &&
+      !planCode
+    ) {
+
       await transaction.rollback();
 
-      return res.status(400).json({
-        message: "Debe enviar planId o planCode",
-        code: "PLAN_REQUIRED",
-      });
+
+      return res
+        .status(400)
+        .json({
+          message:
+            "Debe enviar planId o planCode",
+
+          code:
+            "PLAN_REQUIRED",
+        });
     }
+
+
+    // ==================================================
+    // 3. COMPROBANTE
+    // ==================================================
 
     const receiptUrl =
       req.body?.receiptImageUrl ??
@@ -68,91 +146,204 @@ exports.create = async (req, res) => {
       req.body?.imgUrl ??
       null;
 
-    /*
-     * IMPORTANTE:
-     * Bloqueamos la fila del cliente.
-     *
-     * Esto evita que dos requests simultáneos
-     * creen dos intenciones al mismo tiempo.
-     */
-    const client = await Client.findByPk(
-      parsedClientId,
-      {
-        transaction,
-        lock: transaction.LOCK.UPDATE,
-      }
-    );
 
-    if (!client) {
+    // ==================================================
+    // 4. BLOQUEAR CLIENTE
+    // ==================================================
+    //
+    // Evita que dos requests simultáneos
+    // creen dos suscripciones para el mismo cliente.
+    //
+    // ==================================================
+
+    const client =
+      await Client.findByPk(
+        parsedClientId,
+        {
+          transaction,
+
+          lock:
+            transaction.LOCK.UPDATE,
+        }
+      );
+
+
+    if (
+      !client
+    ) {
+
       await transaction.rollback();
 
-      return res.status(404).json({
-        message: "Cliente no encontrado",
-        code: "CLIENT_NOT_FOUND",
-      });
+
+      return res
+        .status(404)
+        .json({
+          message:
+            "Cliente no encontrado",
+
+          code:
+            "CLIENT_NOT_FOUND",
+        });
     }
+
+
+    // ==================================================
+    // 5. VALIDAR CUENTA
+    // ==================================================
 
     const isVerified =
       client.isVerified === true ||
       client.verified === true ||
       client.emailVerified === true ||
       client.accountVerified === true ||
-      Boolean(client.verifiedAt);
+      Boolean(
+        client.verifiedAt
+      );
 
-    if (!isVerified) {
+
+    if (
+      !isVerified
+    ) {
+
       await transaction.rollback();
 
-      return res.status(403).json({
-        message:
-          "La cuenta del cliente no está verificada. Por favor verifique su cuenta para continuar.",
-        code: "CLIENT_NOT_VERIFIED",
-      });
+
+      return res
+        .status(403)
+        .json({
+          message:
+            "La cuenta del cliente no está verificada. Por favor verifique su cuenta para continuar.",
+
+          code:
+            "CLIENT_NOT_VERIFIED",
+        });
     }
 
-    /*
-     * Resolver plan.
-     */
-    const plan = planId
-      ? await Plan.findOne({
-        where: {
-          id: planId,
-          isActive: true,
-        },
-        transaction,
-      })
-      : await Plan.findOne({
-        where: {
-          code: planCode,
-          isActive: true,
-        },
-        transaction,
-      });
 
-    if (!plan) {
+    // ==================================================
+    // 6. RESOLVER PLAN
+    // ==================================================
+
+    const plan =
+      planId
+
+        ? await Plan.findOne({
+
+          where: {
+            id:
+              planId,
+
+            isActive:
+              true,
+          },
+
+          transaction,
+        })
+
+        : await Plan.findOne({
+
+          where: {
+            code:
+              planCode,
+
+            isActive:
+              true,
+          },
+
+          transaction,
+        });
+
+
+    if (
+      !plan
+    ) {
+
       await transaction.rollback();
 
-      return res.status(404).json({
-        message: "Plan no encontrado o inactivo",
-        code: "PLAN_NOT_FOUND",
-      });
+
+      return res
+        .status(404)
+        .json({
+          message:
+            "Plan no encontrado o inactivo",
+
+          code:
+            "PLAN_NOT_FOUND",
+        });
     }
 
-    const now = new Date();
 
-    /*
-     * =====================================================
-     * 1. NORMALIZAR SUSCRIPCIONES VENCIDAS
-     * =====================================================
-     */
+    // ==================================================
+    // 7. CALCULAR DUPLICATION LIMIT
+    // ==================================================
+
+    const duplicationLimit =
+      getDuplicationLimitByPlan(
+        plan
+      );
+
+
+    if (
+      duplicationLimit <= 0
+    ) {
+
+      await transaction.rollback();
+
+
+      return res
+        .status(400)
+        .json({
+          message:
+            `El intervalo del plan '${plan.interval}' no tiene una configuración válida de duplicación.`,
+
+          code:
+            "INVALID_DUPLICATION_LIMIT",
+
+          plan: {
+            id:
+              plan.id,
+
+            code:
+              plan.code,
+
+            interval:
+              plan.interval,
+
+            intervalCount:
+              plan.intervalCount,
+          },
+        });
+    }
+
+
+    // ==================================================
+    // 8. FECHA ACTUAL
+    // ==================================================
+
+    const now =
+      new Date();
+
+
+    // ==================================================
+    // 9. NORMALIZAR SUSCRIPCIONES VENCIDAS
+    // ==================================================
+
     await Subscription.update(
       {
-        status: "canceled_expired",
-        canceledAt: now,
-        autoRenew: false,
+        status:
+          "canceled_expired",
+
+        canceledAt:
+          now,
+
+        autoRenew:
+          false,
       },
       {
         where: {
-          clientId: parsedClientId,
+
+          clientId:
+            parsedClientId,
 
           status: {
             [Op.in]: [
@@ -163,7 +354,8 @@ exports.create = async (req, res) => {
           },
 
           endAt: {
-            [Op.lte]: now,
+            [Op.lte]:
+              now,
           },
         },
 
@@ -171,115 +363,151 @@ exports.create = async (req, res) => {
       }
     );
 
-    /*
-     * =====================================================
-     * 2. NO PERMITIR OTRA INTENCIÓN PENDIENTE
-     * =====================================================
-     */
+
+    // ==================================================
+    // 10. NO PERMITIR OTRA PENDIENTE
+    // ==================================================
+
     const pendingSubscription =
       await Subscription.findOne({
+
         where: {
-          clientId: parsedClientId,
-          status: "pending_validation",
+
+          clientId:
+            parsedClientId,
+
+          status:
+            "pending_validation",
 
           endAt: {
-            [Op.gt]: now,
+            [Op.gt]:
+              now,
           },
         },
 
         transaction,
-        lock: transaction.LOCK.UPDATE,
+
+        lock:
+          transaction.LOCK.UPDATE,
 
         order: [
-          ["createdAt", "DESC"],
-          ["id", "DESC"],
+          [
+            "createdAt",
+            "DESC",
+          ],
+          [
+            "id",
+            "DESC",
+          ],
         ],
       });
 
-    if (pendingSubscription) {
+
+    if (
+      pendingSubscription
+    ) {
+
       await transaction.rollback();
 
-      return res.status(409).json({
-        message:
-          "Ya tienes una solicitud de suscripción pendiente de validación.",
-        code: "SUBSCRIPTION_ALREADY_PENDING",
 
-        subscriptionId:
-          pendingSubscription.id,
-      });
+      return res
+        .status(409)
+        .json({
+          message:
+            "Ya tienes una solicitud de suscripción pendiente de validación.",
+
+          code:
+            "SUBSCRIPTION_ALREADY_PENDING",
+
+          subscriptionId:
+            pendingSubscription.id,
+        });
     }
 
-    /*
-     * =====================================================
-     * 3. BUSCAR RENOVACIÓN FUTURA YA VALIDADA
-     * =====================================================
-     *
-     * Ejemplo:
-     *
-     * actual:
-     * 01/08 -------- 31/08
-     *
-     * futura:
-     *                31/08 -------- 30/09
-     *
-     * Aunque la futura ya esté pagada,
-     * todavía no empezó.
-     *
-     * No permitimos crear una tercera.
-     */
+
+    // ==================================================
+    // 11. BUSCAR RENOVACIÓN FUTURA
+    // ==================================================
+
     const futureSubscription =
       await Subscription.findOne({
-        where: {
-          clientId: parsedClientId,
 
-          status: "active",
+        where: {
+
+          clientId:
+            parsedClientId,
+
+          status:
+            "active",
 
           startAt: {
-            [Op.gt]: now,
+            [Op.gt]:
+              now,
           },
 
           endAt: {
-            [Op.gt]: now,
+            [Op.gt]:
+              now,
           },
         },
 
         transaction,
-        lock: transaction.LOCK.UPDATE,
+
+        lock:
+          transaction.LOCK.UPDATE,
 
         order: [
-          ["startAt", "DESC"],
-          ["id", "DESC"],
+          [
+            "startAt",
+            "DESC",
+          ],
+          [
+            "id",
+            "DESC",
+          ],
         ],
       });
 
-    if (futureSubscription) {
+
+    if (
+      futureSubscription
+    ) {
+
       await transaction.rollback();
 
-      return res.status(409).json({
-        message:
-          "Ya tienes una renovación programada para iniciar cuando termine tu suscripción actual.",
-        code: "FUTURE_SUBSCRIPTION_ALREADY_EXISTS",
 
-        subscriptionId:
-          futureSubscription.id,
+      return res
+        .status(409)
+        .json({
+          message:
+            "Ya tienes una renovación programada para iniciar cuando termine tu suscripción actual.",
 
-        startAt:
-          futureSubscription.startAt,
+          code:
+            "FUTURE_SUBSCRIPTION_ALREADY_EXISTS",
 
-        endAt:
-          futureSubscription.endAt,
-      });
+          subscriptionId:
+            futureSubscription.id,
+
+          startAt:
+            futureSubscription.startAt,
+
+          endAt:
+            futureSubscription.endAt,
+        });
     }
 
-    /*
-     * =====================================================
-     * 4. BUSCAR SUSCRIPCIÓN ACTUALMENTE VIGENTE
-     * =====================================================
-     */
+
+    // ==================================================
+    // 12. BUSCAR SUSCRIPCIÓN VIGENTE
+    // ==================================================
+
     const currentSubscription =
       await Subscription.findOne({
+
         where: {
-          clientId: parsedClientId,
+
+          clientId:
+            parsedClientId,
 
           status: {
             [Op.in]: [
@@ -289,88 +517,115 @@ exports.create = async (req, res) => {
           },
 
           startAt: {
-            [Op.lte]: now,
+            [Op.lte]:
+              now,
           },
 
           endAt: {
-            [Op.gt]: now,
+            [Op.gt]:
+              now,
           },
         },
 
         transaction,
-        lock: transaction.LOCK.UPDATE,
+
+        lock:
+          transaction.LOCK.UPDATE,
 
         order: [
-          ["endAt", "DESC"],
-          ["createdAt", "DESC"],
+          [
+            "endAt",
+            "DESC",
+          ],
+          [
+            "createdAt",
+            "DESC",
+          ],
         ],
       });
 
-    let resolvedStartAt = now;
 
-    /*
-     * =====================================================
-     * 5. APLICAR REGLAS DE NEGOCIO
-     * =====================================================
-     */
-    if (currentSubscription) {
+    // ==================================================
+    // 13. CALCULAR FECHA DE INICIO
+    // ==================================================
+
+    let resolvedStartAt =
+      now;
+
+
+    if (
+      currentSubscription
+    ) {
+
       const currentEndAt =
-        new Date(currentSubscription.endAt);
+        new Date(
+          currentSubscription.endAt
+        );
+
 
       if (
         Number.isNaN(
           currentEndAt.getTime()
         )
       ) {
+
         await transaction.rollback();
 
-        return res.status(400).json({
-          message:
-            "La suscripción actual tiene una fecha de vencimiento inválida.",
-          code: "INVALID_CURRENT_SUBSCRIPTION_DATE",
-        });
+
+        return res
+          .status(400)
+          .json({
+            message:
+              "La suscripción actual tiene una fecha de vencimiento inválida.",
+
+            code:
+              "INVALID_CURRENT_SUBSCRIPTION_DATE",
+          });
       }
 
-      /*
-       * ---------------------------------------------
-       * CASO A:
-       * Cancelación voluntaria.
-       * ---------------------------------------------
-       *
-       * Permitimos inmediatamente crear otra.
-       */
+
+      // ================================================
+      // CANCELADA EN GRACIA
+      // ================================================
+
       if (
         currentSubscription.status ===
         "canceled_grace"
       ) {
-        resolvedStartAt = now;
+
+        resolvedStartAt =
+          now;
       }
 
-      /*
-       * ---------------------------------------------
-       * CASO B:
-       * Suscripción activa.
-       * ---------------------------------------------
-       */
+
+      // ================================================
+      // ACTIVA
+      // ================================================
+
       else if (
         currentSubscription.status ===
         "active"
       ) {
+
         const remainingMs =
           currentEndAt.getTime() -
           now.getTime();
 
-        const remainingDays =
-          remainingMs / MS_PER_DAY;
 
-        /*
-         * Más de 10 días:
-         * todavía NO puede renovar.
-         */
+        const remainingDays =
+          remainingMs /
+          MS_PER_DAY;
+
+
+        // ==============================================
+        // MÁS DE 10 DÍAS
+        // ==============================================
+
         if (
           remainingDays >
           SUBSCRIPTION_RENEWAL_WINDOW_DAYS
         ) {
+
           const renewalAllowedFrom =
             new Date(
               currentEndAt.getTime() -
@@ -378,107 +633,148 @@ exports.create = async (req, res) => {
               MS_PER_DAY
             );
 
+
           await transaction.rollback();
 
-          return res.status(409).json({
-            message:
-              `Ya tienes una suscripción activa. Podrás generar una renovación cuando falten ${SUBSCRIPTION_RENEWAL_WINDOW_DAYS} días o menos para su vencimiento.`,
 
-            code:
-              "ACTIVE_SUBSCRIPTION_RENEWAL_NOT_ALLOWED_YET",
+          return res
+            .status(409)
+            .json({
+              message:
+                `Ya tienes una suscripción activa. Podrás generar una renovación cuando falten ${SUBSCRIPTION_RENEWAL_WINDOW_DAYS} días o menos para su vencimiento.`,
 
-            remainingDays:
-              Math.ceil(remainingDays),
+              code:
+                "ACTIVE_SUBSCRIPTION_RENEWAL_NOT_ALLOWED_YET",
 
-            renewalAllowedFrom,
+              remainingDays:
+                Math.ceil(
+                  remainingDays
+                ),
 
-            currentSubscription: {
-              id:
-                currentSubscription.id,
+              renewalAllowedFrom,
 
-              status:
-                currentSubscription.status,
+              currentSubscription: {
 
-              startAt:
-                currentSubscription.startAt,
+                id:
+                  currentSubscription.id,
 
-              endAt:
-                currentSubscription.endAt,
+                status:
+                  currentSubscription.status,
 
-              planId:
-                currentSubscription.planId,
-            },
-          });
+                startAt:
+                  currentSubscription.startAt,
+
+                endAt:
+                  currentSubscription.endAt,
+
+                planId:
+                  currentSubscription.planId,
+              },
+            });
         }
 
-        /*
-         * ---------------------------------------------
-         * Quedan <= 10 días.
-         * ---------------------------------------------
-         *
-         * Permitimos renovar.
-         *
-         * MUY IMPORTANTE:
-         * la nueva empieza exactamente cuando termina
-         * la actual.
-         *
-         * No existen periodos superpuestos.
-         */
+
+        // ==============================================
+        // RENOVACIÓN:
+        // EMPIEZA CUANDO TERMINA LA ACTUAL
+        // ==============================================
+
         resolvedStartAt =
           currentEndAt;
       }
     }
 
-    /*
-     * =====================================================
-     * 6. CALCULAR FECHA FINAL
-     * =====================================================
-     */
-    const endAt = addInterval(
-      resolvedStartAt,
-      plan.interval,
-      plan.intervalCount
-    );
+
+    // ==================================================
+    // 14. CALCULAR END AT
+    // ==================================================
+
+    const endAt =
+      addInterval(
+        resolvedStartAt,
+        plan.interval,
+        plan.intervalCount
+      );
+
 
     if (
       !(endAt instanceof Date) ||
-      Number.isNaN(endAt.getTime())
+      Number.isNaN(
+        endAt.getTime()
+      )
     ) {
+
       await transaction.rollback();
 
-      return res.status(500).json({
-        message:
-          "No se pudo calcular la fecha final de la suscripción",
-        code: "INVALID_SUBSCRIPTION_END_DATE",
-      });
+
+      return res
+        .status(500)
+        .json({
+          message:
+            "No se pudo calcular la fecha final de la suscripción",
+
+          code:
+            "INVALID_SUBSCRIPTION_END_DATE",
+        });
     }
+
 
     if (
-      endAt <= resolvedStartAt
+      endAt <=
+      resolvedStartAt
     ) {
+
       await transaction.rollback();
 
-      return res.status(400).json({
-        message:
-          "La fecha final debe ser posterior a la fecha inicial",
-      });
+
+      return res
+        .status(400)
+        .json({
+          message:
+            "La fecha final debe ser posterior a la fecha inicial",
+        });
     }
 
-    /*
-     * =====================================================
-     * 7. CREAR INTENCIÓN
-     * =====================================================
-     */
+
+    // ==================================================
+    // 15. CREAR SUSCRIPCIÓN
+    // ==================================================
+    //
+    // AQUÍ ESTABA EL ERROR:
+    //
+    // Antes no estabas guardando explícitamente:
+    //
+    // duplicationLimit
+    // duplicationUsed
+    // duplicationLog
+    // lastDuplicationAt
+    //
+    // ==================================================
+
     const sub =
       await Subscription.create(
         {
-          clientId: client.id,
-          planId: plan.id,
+
+          clientId:
+            client.id,
+
+          planId:
+            plan.id,
+
+
+          // ==============================================
+          // PERIODO
+          // ==============================================
 
           startAt:
             resolvedStartAt,
 
           endAt,
+
+
+          // ==============================================
+          // ESTADO
+          // ==============================================
 
           status:
             "pending_validation",
@@ -492,97 +788,208 @@ exports.create = async (req, res) => {
           canceledAt:
             null,
 
+
+          // ==============================================
+          // COMPROBANTE
+          // ==============================================
+
           receiptImageUrl:
             receiptUrl,
+
+
+          // ==============================================
+          // DUPLICACIÓN
+          // ==============================================
+
+          duplicationLimit,
+
+          duplicationUsed:
+            0,
+
+          duplicationLog:
+            [],
+
+          lastDuplicationAt:
+            null,
         },
         {
           transaction,
         }
       );
 
+
+    // ==================================================
+    // 16. COMMIT
+    // ==================================================
+
     await transaction.commit();
 
-    /*
-     * Correo fuera de la transacción.
-     */
+
+    // ==================================================
+    // 17. ENVIAR CORREO
+    // ==================================================
+
     try {
+
       await sendSubscriptionEmail(
         client,
         plan,
         sub
       );
-    } catch (mailErr) {
+
+    } catch (
+    mailErr
+    ) {
+
       console.error(
         "La suscripción se creó, pero falló el correo:",
         mailErr
       );
     }
 
+
+    // ==================================================
+    // 18. MENSAJE
+    // ==================================================
+
     let message =
       "Suscripción creada (pendiente de validación)";
+
 
     if (
       currentSubscription?.status ===
       "active"
     ) {
+
       message =
         "Renovación creada correctamente. Iniciará cuando termine la suscripción actual.";
     }
+
 
     if (
       currentSubscription?.status ===
       "canceled_grace"
     ) {
+
       message =
         "Nueva solicitud creada correctamente después de la cancelación.";
     }
 
-    return res.status(201).json({
-      message,
-      subscription: sub,
 
-      renewal:
-        currentSubscription?.status ===
-        "active",
+    // ==================================================
+    // 19. RESPUESTA
+    // ==================================================
 
-      previousSubscription:
-        currentSubscription
-          ? {
-            id:
-              currentSubscription.id,
+    return res
+      .status(201)
+      .json({
 
-            status:
-              currentSubscription.status,
+        message,
 
-            startAt:
-              currentSubscription.startAt,
+        subscription:
+          sub,
 
-            endAt:
-              currentSubscription.endAt,
-          }
-          : null,
-    });
 
-  } catch (err) {
-    if (!transaction.finished) {
+        // ==============================================
+        // INFO DEL PLAN
+        // ==============================================
+
+        plan: {
+
+          id:
+            plan.id,
+
+          code:
+            plan.code,
+
+          name:
+            plan.name,
+
+          interval:
+            plan.interval,
+
+          intervalCount:
+            plan.intervalCount,
+        },
+
+
+        // ==============================================
+        // INFO DE DUPLICACIÓN
+        // ==============================================
+
+        duplication: {
+
+          limit:
+            duplicationLimit,
+
+          used:
+            0,
+
+          remaining:
+            duplicationLimit,
+        },
+
+
+        renewal:
+          currentSubscription?.status ===
+          "active",
+
+
+        previousSubscription:
+          currentSubscription
+
+            ? {
+
+              id:
+                currentSubscription.id,
+
+              status:
+                currentSubscription.status,
+
+              startAt:
+                currentSubscription.startAt,
+
+              endAt:
+                currentSubscription.endAt,
+            }
+
+            : null,
+      });
+
+
+  } catch (
+  err
+  ) {
+
+    if (
+      !transaction.finished
+    ) {
+
       await transaction.rollback();
     }
+
 
     console.error(
       "create subscription error:",
       err
     );
 
-    return res.status(500).json({
-      message:
-        "Error al crear suscripción",
 
-      error:
-        process.env.NODE_ENV ===
-          "development"
-          ? err.message
-          : undefined,
-    });
+    return res
+      .status(500)
+      .json({
+
+        message:
+          "Error al crear suscripción",
+
+        error:
+          process.env.NODE_ENV ===
+            "development"
+
+            ? err.message
+
+            : undefined,
+      });
   }
 };
 
@@ -610,13 +1017,19 @@ exports.listByClient = async (req, res) => {
      */
     await Subscription.update(
       {
-        status: "canceled_expired",
-        paymentValidated: false,
-        canceledAt: now,
+        status:
+          "canceled_expired",
+
+        canceledAt:
+          now,
+
+        autoRenew:
+          false,
       },
       {
         where: {
           clientId,
+
           status: {
             [Op.in]: [
               "active",
@@ -624,8 +1037,10 @@ exports.listByClient = async (req, res) => {
               "canceled_grace",
             ],
           },
+
           endAt: {
-            [Op.lte]: now,
+            [Op.lte]:
+              now,
           },
         },
       }
@@ -968,12 +1383,22 @@ exports.cancel = async (req, res) => {
  * Renovar: genera siguiente ventana y vuelve a pending_validation
  */
 exports.renew = async (req, res) => {
+
   const transaction =
     await Subscription.sequelize.transaction();
 
+
   try {
+
     const subscriptionId =
-      Number(req.params.id);
+      Number(
+        req.params.id
+      );
+
+
+    // ==================================================
+    // 1. VALIDAR ID
+    // ==================================================
 
     if (
       !Number.isInteger(
@@ -981,31 +1406,48 @@ exports.renew = async (req, res) => {
       ) ||
       subscriptionId <= 0
     ) {
+
       await transaction.rollback();
 
-      return res.status(400).json({
-        message:
-          "ID de suscripción inválido",
-      });
+
+      return res
+        .status(400)
+        .json({
+          message:
+            "ID de suscripción inválido",
+        });
     }
 
-    /*
-     * Obtener suscripción original.
-     */
+
+    // ==================================================
+    // 2. OBTENER SUSCRIPCIÓN ORIGINAL
+    // ==================================================
+
     const originalSubscription =
       await Subscription.findByPk(
         subscriptionId,
         {
           include: [
             {
-              model: Plan,
-              as: "plan",
-              required: true,
+              model:
+                Plan,
+
+              as:
+                "plan",
+
+              required:
+                true,
             },
+
             {
-              model: Client,
-              as: "client",
-              required: true,
+              model:
+                Client,
+
+              as:
+                "client",
+
+              required:
+                true,
             },
           ],
 
@@ -1013,71 +1455,136 @@ exports.renew = async (req, res) => {
         }
       );
 
-    if (!originalSubscription) {
+
+    if (
+      !originalSubscription
+    ) {
+
       await transaction.rollback();
 
-      return res.status(404).json({
-        message:
-          "Suscripción no encontrada",
-      });
+
+      return res
+        .status(404)
+        .json({
+          message:
+            "Suscripción no encontrada",
+        });
     }
 
-    /*
-     * Bloquear cliente.
-     */
+
+    // ==================================================
+    // 3. BLOQUEAR CLIENTE
+    // ==================================================
+
     await Client.findByPk(
       originalSubscription.clientId,
       {
         transaction,
+
         lock:
           transaction.LOCK.UPDATE,
       }
     );
 
-    const now = new Date();
+
+    const now =
+      new Date();
+
 
     const currentEndAt =
       new Date(
         originalSubscription.endAt
       );
 
+
     if (
       Number.isNaN(
         currentEndAt.getTime()
       )
     ) {
+
       await transaction.rollback();
 
-      return res.status(400).json({
-        message:
-          "La suscripción tiene una fecha endAt inválida",
-      });
+
+      return res
+        .status(400)
+        .json({
+          message:
+            "La suscripción tiene una fecha endAt inválida",
+        });
     }
 
-    /*
-     * No renovar plan inactivo.
-     */
+
+    // ==================================================
+    // 4. VALIDAR PLAN
+    // ==================================================
+
     if (
       !originalSubscription.plan ||
-      !originalSubscription.plan
-        .isActive
+      !originalSubscription.plan.isActive
     ) {
+
       await transaction.rollback();
 
-      return res.status(400).json({
-        message:
-          "No se puede renovar porque el plan está inactivo",
-      });
+
+      return res
+        .status(400)
+        .json({
+          message:
+            "No se puede renovar porque el plan está inactivo",
+        });
     }
 
-    /*
-     * =====================================================
-     * NO PERMITIR OTRA INTENCIÓN PENDIENTE
-     * =====================================================
-     */
+
+    // ==================================================
+    // 5. CALCULAR NUEVO DUPLICATION LIMIT
+    // ==================================================
+
+    const duplicationLimit =
+      getDuplicationLimitByPlan(
+        originalSubscription.plan
+      );
+
+
+    if (
+      duplicationLimit <= 0
+    ) {
+
+      await transaction.rollback();
+
+
+      return res
+        .status(400)
+        .json({
+          message:
+            "El plan no tiene una configuración válida de duplicación.",
+
+          code:
+            "INVALID_DUPLICATION_LIMIT",
+
+          plan: {
+            id:
+              originalSubscription.plan.id,
+
+            code:
+              originalSubscription.plan.code,
+
+            interval:
+              originalSubscription.plan.interval,
+          },
+        });
+    }
+
+
+    // ==================================================
+    // 6. NO PERMITIR OTRA PENDIENTE
+    // ==================================================
+
     const existingPending =
       await Subscription.findOne({
+
         where: {
+
           clientId:
             originalSubscription.clientId,
 
@@ -1096,33 +1603,43 @@ exports.renew = async (req, res) => {
         },
 
         transaction,
+
         lock:
           transaction.LOCK.UPDATE,
       });
 
-    if (existingPending) {
+
+    if (
+      existingPending
+    ) {
+
       await transaction.rollback();
 
-      return res.status(409).json({
-        message:
-          "Ya existe una renovación o suscripción pendiente de validación.",
 
-        code:
-          "SUBSCRIPTION_ALREADY_PENDING",
+      return res
+        .status(409)
+        .json({
+          message:
+            "Ya existe una renovación o suscripción pendiente de validación.",
 
-        subscriptionId:
-          existingPending.id,
-      });
+          code:
+            "SUBSCRIPTION_ALREADY_PENDING",
+
+          subscriptionId:
+            existingPending.id,
+        });
     }
 
-    /*
-     * =====================================================
-     * NO PERMITIR OTRA RENOVACIÓN FUTURA
-     * =====================================================
-     */
+
+    // ==================================================
+    // 7. NO PERMITIR RENOVACIÓN FUTURA DUPLICADA
+    // ==================================================
+
     const existingFuture =
       await Subscription.findOne({
+
         where: {
+
           clientId:
             originalSubscription.clientId,
 
@@ -1146,46 +1663,58 @@ exports.renew = async (req, res) => {
         },
 
         transaction,
+
         lock:
           transaction.LOCK.UPDATE,
       });
 
-    if (existingFuture) {
+
+    if (
+      existingFuture
+    ) {
+
       await transaction.rollback();
 
-      return res.status(409).json({
-        message:
-          "Ya existe una renovación programada.",
 
-        code:
-          "FUTURE_SUBSCRIPTION_ALREADY_EXISTS",
+      return res
+        .status(409)
+        .json({
+          message:
+            "Ya existe una renovación programada.",
 
-        subscriptionId:
-          existingFuture.id,
-      });
+          code:
+            "FUTURE_SUBSCRIPTION_ALREADY_EXISTS",
+
+          subscriptionId:
+            existingFuture.id,
+        });
     }
 
-    /*
-     * =====================================================
-     * REGLA 10 DÍAS
-     * =====================================================
-     */
+
+    // ==================================================
+    // 8. REGLA DE RENOVACIÓN 10 DÍAS
+    // ==================================================
+
     if (
       originalSubscription.status ===
       "active"
     ) {
+
       const remainingMs =
         currentEndAt.getTime() -
         now.getTime();
+
 
       const remainingDays =
         remainingMs /
         MS_PER_DAY;
 
+
       if (
         remainingDays >
         SUBSCRIPTION_RENEWAL_WINDOW_DAYS
       ) {
+
         const renewalAllowedFrom =
           new Date(
             currentEndAt.getTime() -
@@ -1193,62 +1722,70 @@ exports.renew = async (req, res) => {
             MS_PER_DAY
           );
 
+
         await transaction.rollback();
 
-        return res.status(409).json({
-          message:
-            `Todavía no puedes renovar. Podrás hacerlo cuando falten ${SUBSCRIPTION_RENEWAL_WINDOW_DAYS} días o menos.`,
 
-          code:
-            "RENEWAL_NOT_ALLOWED_YET",
+        return res
+          .status(409)
+          .json({
+            message:
+              `Todavía no puedes renovar. Podrás hacerlo cuando falten ${SUBSCRIPTION_RENEWAL_WINDOW_DAYS} días o menos.`,
 
-          remainingDays:
-            Math.ceil(
-              remainingDays
-            ),
+            code:
+              "RENEWAL_NOT_ALLOWED_YET",
 
-          renewalAllowedFrom,
-        });
+            remainingDays:
+              Math.ceil(
+                remainingDays
+              ),
+
+            renewalAllowedFrom,
+          });
       }
     }
 
-    /*
-     * canceled_grace:
-     * puede comenzar inmediatamente.
-     *
-     * active:
-     * comienza cuando termina.
-     *
-     * vencida:
-     * comienza ahora.
-     */
+
+    // ==================================================
+    // 9. FECHA INICIO DE NUEVA SUSCRIPCIÓN
+    // ==================================================
+
     let baseStart;
+
 
     if (
       originalSubscription.status ===
       "canceled_grace"
     ) {
-      baseStart = now;
+
+      baseStart =
+        now;
+
     } else if (
       currentEndAt > now
     ) {
+
       baseStart =
         currentEndAt;
+
     } else {
+
       baseStart =
         now;
     }
 
+
+    // ==================================================
+    // 10. FECHA FIN
+    // ==================================================
+
     const newEnd =
       addInterval(
         baseStart,
-
-        originalSubscription.plan
-          .interval,
-
-        originalSubscription.plan
-          .intervalCount
+        originalSubscription.plan.interval,
+        originalSubscription.plan.intervalCount
       );
+
 
     if (
       !(newEnd instanceof Date) ||
@@ -1256,13 +1793,39 @@ exports.renew = async (req, res) => {
         newEnd.getTime()
       )
     ) {
+
       await transaction.rollback();
 
-      return res.status(500).json({
-        message:
-          "No se pudo calcular la fecha final de la renovación",
-      });
+
+      return res
+        .status(500)
+        .json({
+          message:
+            "No se pudo calcular la fecha final de la renovación",
+        });
     }
+
+
+    if (
+      newEnd <=
+      baseStart
+    ) {
+
+      await transaction.rollback();
+
+
+      return res
+        .status(400)
+        .json({
+          message:
+            "La fecha final debe ser posterior a la fecha inicial",
+        });
+    }
+
+
+    // ==================================================
+    // 11. COMPROBANTE
+    // ==================================================
 
     const newReceiptUrl =
       req.body?.receiptImageUrl ??
@@ -1270,31 +1833,28 @@ exports.renew = async (req, res) => {
       req.body?.imgUrl ??
       null;
 
-    /*
-     * IMPORTANTE:
-     *
-     * Creamos UNA NUEVA FILA.
-     *
-     * No modificamos la suscripción
-     * histórica original.
-     *
-     * Esto es mucho más correcto
-     * para auditoría.
-     */
+
+    // ==================================================
+    // 12. CREAR NUEVA SUSCRIPCIÓN
+    // ==================================================
+
     const renewedSubscription =
       await Subscription.create(
         {
+
           clientId:
             originalSubscription.clientId,
 
           planId:
             originalSubscription.planId,
 
+
           startAt:
             baseStart,
 
           endAt:
             newEnd,
+
 
           status:
             "pending_validation",
@@ -1310,62 +1870,128 @@ exports.renew = async (req, res) => {
 
           receiptImageUrl:
             newReceiptUrl,
+
+
+          // ==============================================
+          // NUEVO CICLO DE DUPLICACIÓN
+          // ==============================================
+
+          duplicationLimit,
+
+          duplicationUsed:
+            0,
+
+          duplicationLog:
+            [],
+
+          lastDuplicationAt:
+            null,
         },
         {
           transaction,
         }
       );
 
+
+    // ==================================================
+    // 13. COMMIT
+    // ==================================================
+
     await transaction.commit();
 
-    return res.status(201).json({
-      message:
-        originalSubscription.status ===
-          "canceled_grace"
-          ? "Nueva suscripción creada después de la cancelación. Pendiente de validación."
-          : "Renovación creada correctamente. Pendiente de validación.",
 
-      subscription:
-        renewedSubscription,
+    // ==================================================
+    // 14. RESPUESTA
+    // ==================================================
 
-      previousSubscription: {
-        id:
-          originalSubscription.id,
+    return res
+      .status(201)
+      .json({
 
-        status:
-          originalSubscription.status,
+        message:
+          originalSubscription.status ===
+            "canceled_grace"
 
-        startAt:
-          originalSubscription.startAt,
+            ? "Nueva suscripción creada después de la cancelación. Pendiente de validación."
 
-        endAt:
-          originalSubscription.endAt,
-      },
-    });
+            : "Renovación creada correctamente. Pendiente de validación.",
 
-  } catch (err) {
-    if (!transaction.finished) {
+
+        subscription:
+          renewedSubscription,
+
+
+        duplication: {
+
+          limit:
+            duplicationLimit,
+
+          used:
+            0,
+
+          remaining:
+            duplicationLimit,
+        },
+
+
+        previousSubscription: {
+
+          id:
+            originalSubscription.id,
+
+          status:
+            originalSubscription.status,
+
+          startAt:
+            originalSubscription.startAt,
+
+          endAt:
+            originalSubscription.endAt,
+
+          duplicationLimit:
+            originalSubscription.duplicationLimit,
+
+          duplicationUsed:
+            originalSubscription.duplicationUsed,
+        },
+      });
+
+
+  } catch (
+  err
+  ) {
+
+    if (
+      !transaction.finished
+    ) {
+
       await transaction.rollback();
     }
+
 
     console.error(
       "renew error:",
       err
     );
 
-    return res.status(500).json({
-      message:
-        "Error al renovar suscripción",
 
-      error:
-        process.env.NODE_ENV ===
-          "development"
-          ? err.message
-          : undefined,
-    });
+    return res
+      .status(500)
+      .json({
+
+        message:
+          "Error al renovar suscripción",
+
+        error:
+          process.env.NODE_ENV ===
+            "development"
+
+            ? err.message
+
+            : undefined,
+      });
   }
 };
-
 /**
  * Listado general con filtros (admin)
  */
@@ -1434,9 +2060,14 @@ exports.listAll = async (req, res) => {
     /*
      * Solo permitimos ASC o DESC.
      */
+    const requestedOrder =
+      String(
+        req.query.order || "DESC"
+      ).toUpperCase();
+
     const safeOrder =
-      String(req.query.order).toUpperCase() === "DESC"
-        ? "DESC"
+      requestedOrder === "ASC"
+        ? "ASC"
         : "DESC";
 
     const where = {};
@@ -1843,280 +2474,626 @@ exports.listClientsWithPendingSubscriptions = async (req, res) => {
  * Actualizar plan, fechas, estado, renovación y comprobante.
  */
 exports.update = async (req, res) => {
-  try {
-    const subscriptionId = Number(req.params.id);
 
-    if (!Number.isInteger(subscriptionId) || subscriptionId <= 0) {
-      return res.status(400).json({
-        message: "ID de suscripción inválido",
-      });
+  try {
+
+    const subscriptionId =
+      Number(
+        req.params.id
+      );
+
+
+    // ==================================================
+    // 1. VALIDAR ID
+    // ==================================================
+
+    if (
+      !Number.isInteger(
+        subscriptionId
+      ) ||
+      subscriptionId <= 0
+    ) {
+
+      return res
+        .status(400)
+        .json({
+          message:
+            "ID de suscripción inválido",
+        });
     }
 
+
     const {
+
       planId,
       planCode,
+
       startAt,
+
       status,
+
       autoRenew,
+
       recalcEnd = false,
+
       receiptImageUrl,
+
       paymentImageUrl,
+
       imgUrl,
+
     } = req.body;
 
+
     const allowedStatuses = [
+
       "pending_validation",
+
       "active",
+
       "past_due",
+
       "canceled_grace",
+
       "canceled_expired",
     ];
 
-    const sub = await Subscription.findByPk(subscriptionId, {
-      include: [
+
+    // ==================================================
+    // 2. BUSCAR SUSCRIPCIÓN
+    // ==================================================
+
+    const sub =
+      await Subscription.findByPk(
+        subscriptionId,
         {
-          model: Plan,
-          as: "plan",
-          required: false,
-        },
-        {
-          model: Client,
-          as: "client",
-          required: false,
-        },
-      ],
-    });
+          include: [
 
-    if (!sub) {
-      return res.status(404).json({
-        message: "Suscripción no encontrada",
-      });
-    }
+            {
+              model:
+                Plan,
 
-    const now = new Date();
-    let resolvedPlan = sub.plan;
+              as:
+                "plan",
 
-    /*
-     * Cambio de plan.
-     */
-    if (planId || planCode) {
-      resolvedPlan = planId
-        ? await Plan.findOne({
-          where: {
-            id: planId,
-            isActive: true,
-          },
-        })
-        : await Plan.findOne({
-          where: {
-            code: planCode,
-            isActive: true,
-          },
-        });
+              required:
+                false,
+            },
 
-      if (!resolvedPlan) {
-        return res.status(400).json({
-          message: "Plan no encontrado o inactivo",
-        });
-      }
+            {
+              model:
+                Client,
 
-      sub.planId = resolvedPlan.id;
-    }
+              as:
+                "client",
 
-    /*
-     * Cambio de fecha inicial.
-     */
-    if (typeof startAt !== "undefined") {
-      const parsedStartAt = new Date(startAt);
+              required:
+                false,
+            },
+          ],
+        }
+      );
 
-      if (Number.isNaN(parsedStartAt.getTime())) {
-        return res.status(400).json({
-          message: "La fecha startAt no es válida",
-        });
-      }
 
-      sub.startAt = parsedStartAt;
-    }
-
-    /*
-     * Recalcular endAt cuando cambia el plan,
-     * startAt o se solicita explícitamente.
-     */
     if (
-      recalcEnd === true ||
-      planId ||
-      planCode ||
-      typeof startAt !== "undefined"
+      !sub
     ) {
+
+      return res
+        .status(404)
+        .json({
+          message:
+            "Suscripción no encontrada",
+        });
+    }
+
+
+    const now =
+      new Date();
+
+
+    let resolvedPlan =
+      sub.plan;
+
+
+    // ==================================================
+    // 3. CAMBIO DE PLAN
+    // ==================================================
+
+    if (
+      planId ||
+      planCode
+    ) {
+
+      resolvedPlan =
+        planId
+
+          ? await Plan.findOne({
+            where: {
+              id:
+                planId,
+
+              isActive:
+                true,
+            },
+          })
+
+          : await Plan.findOne({
+            where: {
+              code:
+                planCode,
+
+              isActive:
+                true,
+            },
+          });
+
+
+      if (
+        !resolvedPlan
+      ) {
+
+        return res
+          .status(400)
+          .json({
+            message:
+              "Plan no encontrado o inactivo",
+          });
+      }
+
+
+      // ================================================
+      // CAMBIAR PLAN
+      // ================================================
+
+      sub.planId =
+        resolvedPlan.id;
+
+
+      // ================================================
+      // RECALCULAR DUPLICATION LIMIT
+      // ================================================
+
+      const newDuplicationLimit =
+        getDuplicationLimitByPlan(
+          resolvedPlan
+        );
+
+
+      if (
+        newDuplicationLimit <= 0
+      ) {
+
+        return res
+          .status(400)
+          .json({
+
+            message:
+              "El nuevo plan no tiene una configuración válida de duplicación.",
+
+            code:
+              "INVALID_DUPLICATION_LIMIT",
+          });
+      }
+
+
+      sub.duplicationLimit =
+        newDuplicationLimit;
+
+
+      /*
+       * NO hacemos:
+       *
+       * duplicationUsed = 0
+       * duplicationLog = []
+       *
+       * porque ya existe historial.
+       */
+    }
+
+
+    // ==================================================
+    // 4. CAMBIO START AT
+    // ==================================================
+
+    if (
+      typeof startAt !==
+      "undefined"
+    ) {
+
+      const parsedStartAt =
+        new Date(
+          startAt
+        );
+
+
+      if (
+        Number.isNaN(
+          parsedStartAt.getTime()
+        )
+      ) {
+
+        return res
+          .status(400)
+          .json({
+            message:
+              "La fecha startAt no es válida",
+          });
+      }
+
+
+      sub.startAt =
+        parsedStartAt;
+    }
+
+
+    // ==================================================
+    // 5. RECALCULAR END AT
+    // ==================================================
+
+    if (
+
+      recalcEnd === true ||
+
+      planId ||
+
+      planCode ||
+
+      typeof startAt !==
+      "undefined"
+
+    ) {
+
       resolvedPlan =
         resolvedPlan ||
-        (await Plan.findByPk(sub.planId));
+        await Plan.findByPk(
+          sub.planId
+        );
 
-      if (!resolvedPlan) {
-        return res.status(400).json({
-          message:
-            "No se pudo resolver el plan para recalcular endAt",
-        });
+
+      if (
+        !resolvedPlan
+      ) {
+
+        return res
+          .status(400)
+          .json({
+            message:
+              "No se pudo resolver el plan para recalcular endAt",
+          });
       }
 
-      const baseStart = new Date(sub.startAt);
 
-      if (Number.isNaN(baseStart.getTime())) {
-        return res.status(400).json({
-          message: "La fecha inicial de la suscripción no es válida",
-        });
+      const baseStart =
+        new Date(
+          sub.startAt
+        );
+
+
+      if (
+        Number.isNaN(
+          baseStart.getTime()
+        )
+      ) {
+
+        return res
+          .status(400)
+          .json({
+            message:
+              "La fecha inicial de la suscripción no es válida",
+          });
       }
 
-      const calculatedEndAt = addInterval(
-        baseStart,
-        resolvedPlan.interval,
-        resolvedPlan.intervalCount
-      );
+
+      const calculatedEndAt =
+        addInterval(
+          baseStart,
+          resolvedPlan.interval,
+          resolvedPlan.intervalCount
+        );
+
 
       if (
         !(calculatedEndAt instanceof Date) ||
-        Number.isNaN(calculatedEndAt.getTime())
+        Number.isNaN(
+          calculatedEndAt.getTime()
+        )
       ) {
-        return res.status(500).json({
-          message:
-            "No se pudo calcular la fecha final de la suscripción",
-        });
+
+        return res
+          .status(500)
+          .json({
+            message:
+              "No se pudo calcular la fecha final de la suscripción",
+          });
       }
 
-      if (calculatedEndAt <= baseStart) {
-        return res.status(400).json({
-          message:
-            "La fecha final debe ser posterior a la fecha inicial",
-        });
+
+      if (
+        calculatedEndAt <=
+        baseStart
+      ) {
+
+        return res
+          .status(400)
+          .json({
+            message:
+              "La fecha final debe ser posterior a la fecha inicial",
+          });
       }
 
-      sub.endAt = calculatedEndAt;
+
+      sub.endAt =
+        calculatedEndAt;
     }
 
-    /*
-     * Auto-renovación.
-     */
-    if (typeof autoRenew === "boolean") {
-      sub.autoRenew = false;
-    }
 
-    /*
-     * Comprobante.
-     */
-    const incomingReceipt =
-      typeof receiptImageUrl !== "undefined"
-        ? receiptImageUrl
-        : typeof paymentImageUrl !== "undefined"
-          ? paymentImageUrl
-          : typeof imgUrl !== "undefined"
-            ? imgUrl
-            : undefined;
-
-    if (typeof incomingReceipt !== "undefined") {
-      sub.receiptImageUrl = incomingReceipt || null;
-    }
-
-    /*
-     * Validar las fechas finales antes de cambiar el estado.
-     */
-    const finalStartAt = new Date(sub.startAt);
-    const finalEndAt = new Date(sub.endAt);
+    // ==================================================
+    // 6. PROTEGER DUPLICATION LIMIT AUN SIN CAMBIO PLAN
+    // ==================================================
+    //
+    // Si hay datos históricos mal guardados,
+    // aprovechamos update para normalizarlos.
+    //
+    // ==================================================
 
     if (
-      Number.isNaN(finalStartAt.getTime()) ||
-      Number.isNaN(finalEndAt.getTime())
+      resolvedPlan
     ) {
-      return res.status(400).json({
-        message: "La suscripción tiene fechas inválidas",
-      });
+
+      const expectedLimit =
+        getDuplicationLimitByPlan(
+          resolvedPlan
+        );
+
+
+      if (
+        expectedLimit > 0 &&
+        Number(
+          sub.duplicationLimit || 0
+        ) !== expectedLimit
+      ) {
+
+        sub.duplicationLimit =
+          expectedLimit;
+      }
     }
 
-    /*
-     * Aplicar el estado solicitado.
-     */
-    if (status) {
-      if (!allowedStatuses.includes(status)) {
-        return res.status(400).json({
-          message: "Estado de suscripción no permitido",
+
+    // ==================================================
+    // 7. AUTO RENEW
+    // ==================================================
+
+    if (
+      typeof autoRenew ===
+      "boolean"
+    ) {
+
+      sub.autoRenew =
+        false;
+    }
+
+
+    // ==================================================
+    // 8. COMPROBANTE
+    // ==================================================
+
+    const incomingReceipt =
+
+      typeof receiptImageUrl !==
+        "undefined"
+
+        ? receiptImageUrl
+
+        : typeof paymentImageUrl !==
+          "undefined"
+
+          ? paymentImageUrl
+
+          : typeof imgUrl !==
+            "undefined"
+
+            ? imgUrl
+
+            : undefined;
+
+
+    if (
+      typeof incomingReceipt !==
+      "undefined"
+    ) {
+
+      sub.receiptImageUrl =
+        incomingReceipt ||
+        null;
+    }
+
+
+    // ==================================================
+    // 9. VALIDAR FECHAS
+    // ==================================================
+
+    const finalStartAt =
+      new Date(
+        sub.startAt
+      );
+
+
+    const finalEndAt =
+      new Date(
+        sub.endAt
+      );
+
+
+    if (
+
+      Number.isNaN(
+        finalStartAt.getTime()
+      ) ||
+
+      Number.isNaN(
+        finalEndAt.getTime()
+      )
+
+    ) {
+
+      return res
+        .status(400)
+        .json({
+          message:
+            "La suscripción tiene fechas inválidas",
         });
+    }
+
+
+    // ==================================================
+    // 10. ACTUALIZAR ESTADO
+    // ==================================================
+
+    if (
+      status
+    ) {
+
+      if (
+        !allowedStatuses.includes(
+          status
+        )
+      ) {
+
+        return res
+          .status(400)
+          .json({
+            message:
+              "Estado de suscripción no permitido",
+          });
       }
 
-      /*
-       * Nunca permitir que una suscripción vencida
-       * quede active o canceled_grace.
-       */
-      if (
-        finalEndAt <= now &&
-        ["active", "canceled_grace"].includes(status)
-      ) {
-        sub.status = "canceled_expired";
-        sub.canceledAt = sub.canceledAt || now;
-        sub.autoRenew = false;
-      } else {
-        sub.status = status;
 
-        switch (status) {
+      if (
+
+        finalEndAt <= now &&
+
+        [
+          "active",
+          "canceled_grace",
+        ].includes(
+          status
+        )
+
+      ) {
+
+        sub.status =
+          "canceled_expired";
+
+        sub.canceledAt =
+          sub.canceledAt ||
+          now;
+
+        sub.autoRenew =
+          false;
+
+      } else {
+
+        sub.status =
+          status;
+
+
+        switch (
+        status
+        ) {
+
           case "active":
-            sub.paymentValidated = true;
-            sub.canceledAt = null;
+
+            sub.paymentValidated =
+              true;
+
+            sub.canceledAt =
+              null;
+
             break;
+
 
           case "pending_validation":
-            sub.paymentValidated = false;
-            sub.canceledAt = null;
+
+            sub.paymentValidated =
+              false;
+
+            sub.canceledAt =
+              null;
+
             break;
+
 
           case "past_due":
-            /*
-             * No borramos paymentValidated.
-             * El pago anterior pudo haber sido validado.
-             */
+
             break;
+
 
           case "canceled_grace":
-            sub.canceledAt = sub.canceledAt || now;
-            sub.autoRenew = false;
+
+            sub.canceledAt =
+              sub.canceledAt ||
+              now;
+
+            sub.autoRenew =
+              false;
+
             break;
 
+
           case "canceled_expired":
-            sub.canceledAt = sub.canceledAt || now;
-            sub.autoRenew = false;
+
+            sub.canceledAt =
+              sub.canceledAt ||
+              now;
+
+            sub.autoRenew =
+              false;
+
             break;
         }
       }
+
     } else if (
+
       finalEndAt <= now &&
-      ["active", "past_due", "canceled_grace"].includes(sub.status)
+
+      [
+        "active",
+        "past_due",
+        "canceled_grace",
+      ].includes(
+        sub.status
+      )
+
     ) {
-      /*
-       * Aunque el request no envíe status,
-       * si las fechas actualizadas ya vencieron,
-       * se persiste la expiración.
-       */
-      sub.status = "canceled_expired";
-      sub.canceledAt = sub.canceledAt || now;
-      sub.autoRenew = false;
+
+      sub.status =
+        "canceled_expired";
+
+      sub.canceledAt =
+        sub.canceledAt ||
+        now;
+
+      sub.autoRenew =
+        false;
     }
 
-    /*
-     * =========================================================
-     * PROTECCIÓN CONTRA PERIODOS SUPERPUESTOS
-     * =========================================================
-     *
-     * Si la suscripción va a quedar activa,
-     * comprobamos que no exista otra activa
-     * cuyo periodo se cruce.
-     */
-    if (sub.status === "active") {
-      const checkStartAt =
-        new Date(sub.startAt);
 
-      const checkEndAt =
-        new Date(sub.endAt);
+    // ==================================================
+    // 11. PROTECCIÓN SOLAPAMIENTO
+    // ==================================================
+
+    if (
+      sub.status ===
+      "active"
+    ) {
 
       const overlappingSubscription =
         await Subscription.findOne({
+
           where: {
+
             clientId:
               sub.clientId,
 
@@ -2130,95 +3107,226 @@ exports.update = async (req, res) => {
 
             startAt: {
               [Op.lt]:
-                checkEndAt,
+                finalEndAt,
             },
 
             endAt: {
               [Op.gt]:
-                checkStartAt,
+                finalStartAt,
             },
           },
         });
 
-      if (overlappingSubscription) {
-        return res.status(409).json({
-          message:
-            "No se puede activar la suscripción porque su periodo se cruza con otra suscripción activa.",
 
-          code:
-            "SUBSCRIPTION_OVERLAP_DETECTED",
+      if (
+        overlappingSubscription
+      ) {
 
-          overlappingSubscription: {
-            id:
-              overlappingSubscription.id,
+        return res
+          .status(409)
+          .json({
 
-            startAt:
-              overlappingSubscription.startAt,
+            message:
+              "No se puede activar la suscripción porque su periodo se cruza con otra suscripción activa.",
 
-            endAt:
-              overlappingSubscription.endAt,
-          },
-        });
+            code:
+              "SUBSCRIPTION_OVERLAP_DETECTED",
+
+            overlappingSubscription: {
+
+              id:
+                overlappingSubscription.id,
+
+              startAt:
+                overlappingSubscription.startAt,
+
+              endAt:
+                overlappingSubscription.endAt,
+            },
+          });
       }
     }
 
-    /*
-     * Regla global:
-     * nunca manejamos auto-renovación.
-     */
-    sub.autoRenew = false;
+
+    // ==================================================
+    // 12. AUTO RENEW SIEMPRE FALSE
+    // ==================================================
+
+    sub.autoRenew =
+      false;
+
+
+    // ==================================================
+    // 13. GARANTIZAR CAMPOS DE DUPLICACIÓN
+    // ==================================================
+
+    sub.duplicationUsed =
+      Number(
+        sub.duplicationUsed ??
+        0
+      );
+
+
+    if (
+      !Array.isArray(
+        sub.duplicationLog
+      )
+    ) {
+
+      sub.duplicationLog =
+        [];
+    }
+
+
+    // ==================================================
+    // 14. GUARDAR
+    // ==================================================
 
     await sub.save();
 
+
+    // ==================================================
+    // 15. RECARGAR
+    // ==================================================
+
     await sub.reload({
+
       include: [
+
         {
-          model: Plan,
-          as: "plan",
+          model:
+            Plan,
+
+          as:
+            "plan",
         },
+
         {
-          model: Client,
-          as: "client",
+          model:
+            Client,
+
+          as:
+            "client",
         },
       ],
     });
 
-    /*
-     * Solo ejecutar estas acciones si realmente quedó activa.
-     */
-    if (sub.status === "active") {
+
+    // ==================================================
+    // 16. AUTO ENROLL SI QUEDA ACTIVA
+    // ==================================================
+
+    if (
+      sub.status ===
+      "active"
+    ) {
+
       await cancelOverlappingActives(
         sub.clientId,
         sub.id
       );
 
+
       if (
         typeof autoEnrollSubscriberIntoEligibleEvents ===
         "function"
       ) {
-        setImmediate(() => {
-          autoEnrollSubscriberIntoEligibleEvents(
-            sub.clientId
-          ).catch((autoEnrollError) => {
-            console.error(
-              "Error auto-enrolando suscriptor:",
-              autoEnrollError
-            );
-          });
-        });
+
+        setImmediate(
+          () => {
+
+            autoEnrollSubscriberIntoEligibleEvents(
+              sub.clientId
+            )
+              .catch(
+                (
+                  autoEnrollError
+                ) => {
+
+                  console.error(
+                    "Error auto-enrolando suscriptor:",
+                    autoEnrollError
+                  );
+                }
+              );
+          }
+        );
       }
     }
 
-    return res.json({
-      message: "Suscripción actualizada",
-      subscription: sub,
-    });
-  } catch (err) {
-    console.error("update error:", err);
 
-    return res.status(500).json({
-      message: "Error al actualizar suscripción",
+    // ==================================================
+    // 17. RESPUESTA
+    // ==================================================
+
+    const remaining =
+      Math.max(
+        0,
+
+        Number(
+          sub.duplicationLimit ||
+          0
+        ) -
+
+        Number(
+          sub.duplicationUsed ||
+          0
+        )
+      );
+
+
+    return res.json({
+
+      message:
+        "Suscripción actualizada",
+
+      subscription:
+        sub,
+
+      duplication: {
+
+        limit:
+          Number(
+            sub.duplicationLimit ||
+            0
+          ),
+
+        used:
+          Number(
+            sub.duplicationUsed ||
+            0
+          ),
+
+        remaining,
+      },
     });
+
+
+  } catch (
+  err
+  ) {
+
+    console.error(
+      "update error:",
+      err
+    );
+
+
+    return res
+      .status(500)
+      .json({
+
+        message:
+          "Error al actualizar suscripción",
+
+        error:
+          process.env.NODE_ENV ===
+            "development"
+
+            ? err.message
+
+            : undefined,
+      });
   }
 };
 
@@ -2360,43 +3468,80 @@ exports.listCanceled = async (req, res) => {
  * Validar pago, activar suscripción,
  * cancelar solapadas y auto-enrolar.
  */
-exports.validatePayment = async (req, res) => {
+exports.validatePayment = async (
+  req,
+  res
+) => {
+
   const transaction =
     await Subscription.sequelize.transaction();
 
+
   try {
+
     const subscriptionId =
-      Number(req.params.id);
+      Number(
+        req.params.id
+      );
+
+
+    // ==================================================
+    // 1. VALIDAR ID
+    // ==================================================
 
     if (
-      !Number.isInteger(subscriptionId) ||
+
+      !Number.isInteger(
+        subscriptionId
+      ) ||
+
       subscriptionId <= 0
+
     ) {
+
       await transaction.rollback();
 
-      return res.status(400).json({
-        message:
-          "ID de suscripción inválido",
-      });
+
+      return res
+        .status(400)
+        .json({
+          message:
+            "ID de suscripción inválido",
+        });
     }
 
-    /*
-     * Buscamos primero la suscripción.
-     */
+
+    // ==================================================
+    // 2. BUSCAR SUSCRIPCIÓN + PLAN + CLIENTE
+    // ==================================================
+
     let sub =
       await Subscription.findByPk(
         subscriptionId,
         {
+
           include: [
+
             {
-              model: Plan,
-              as: "plan",
-              required: true,
+              model:
+                Plan,
+
+              as:
+                "plan",
+
+              required:
+                true,
             },
+
             {
-              model: Client,
-              as: "client",
-              required: true,
+              model:
+                Client,
+
+              as:
+                "client",
+
+              required:
+                true,
             },
           ],
 
@@ -2404,178 +3549,381 @@ exports.validatePayment = async (req, res) => {
         }
       );
 
-    if (!sub) {
+
+    if (
+      !sub
+    ) {
+
       await transaction.rollback();
 
-      return res.status(404).json({
-        message:
-          "Suscripción no encontrada",
-      });
+
+      return res
+        .status(404)
+        .json({
+          message:
+            "Suscripción no encontrada",
+        });
     }
 
-    /*
-     * Bloqueamos al cliente.
-     *
-     * Así create / validatePayment
-     * no pueden ejecutarse simultáneamente
-     * para el mismo cliente.
-     */
+
+    const plan =
+      sub.plan;
+
+
+    if (
+      !plan
+    ) {
+
+      await transaction.rollback();
+
+
+      return res
+        .status(400)
+        .json({
+          message:
+            "La suscripción no tiene un plan válido.",
+        });
+    }
+
+
+    // ==================================================
+    // 3. CALCULAR LÍMITE CORRECTO DEL PLAN
+    // ==================================================
+
+    const expectedDuplicationLimit =
+      getDuplicationLimitByPlan(
+        plan
+      );
+
+
+    if (
+      expectedDuplicationLimit <= 0
+    ) {
+
+      await transaction.rollback();
+
+
+      return res
+        .status(400)
+        .json({
+
+          message:
+            "El plan no tiene una configuración válida de duplicación.",
+
+          code:
+            "INVALID_DUPLICATION_LIMIT",
+        });
+    }
+
+
+    // ==================================================
+    // 4. BLOQUEAR CLIENTE
+    // ==================================================
+
     await Client.findByPk(
       sub.clientId,
       {
+
         transaction,
-        lock: transaction.LOCK.UPDATE,
+
+        lock:
+          transaction.LOCK.UPDATE,
       }
     );
 
-    /*
-     * Volvemos a bloquear la suscripción
-     * sin include.
-     */
+
+    // ==================================================
+    // 5. BLOQUEAR SUSCRIPCIÓN
+    // ==================================================
+
     sub =
       await Subscription.findByPk(
         subscriptionId,
         {
+
           transaction,
-          lock: transaction.LOCK.UPDATE,
+
+          lock:
+            transaction.LOCK.UPDATE,
         }
       );
 
-    if (!sub) {
-      await transaction.rollback();
-
-      return res.status(404).json({
-        message:
-          "Suscripción no encontrada",
-      });
-    }
-
-    const now = new Date();
-
-    const startAt =
-      new Date(sub.startAt);
-
-    const endAt =
-      new Date(sub.endAt);
 
     if (
-      Number.isNaN(startAt.getTime()) ||
-      Number.isNaN(endAt.getTime())
+      !sub
     ) {
+
       await transaction.rollback();
 
-      return res.status(400).json({
-        message:
-          "La suscripción tiene fechas inválidas",
-      });
+
+      return res
+        .status(404)
+        .json({
+          message:
+            "Suscripción no encontrada",
+        });
     }
 
+
+    // ==================================================
+    // 6. NORMALIZAR DUPLICACIÓN
+    // ==================================================
+
     /*
-     * =====================================================
-     * 1. NO VALIDAR UNA SUSCRIPCIÓN YA VENCIDA
-     * =====================================================
+     * Corrige una suscripción histórica
+     * que haya sido creada con limit incorrecto.
      */
-    if (endAt <= now) {
+
+    sub.duplicationLimit =
+      expectedDuplicationLimit;
+
+
+    sub.duplicationUsed =
+      Number(
+        sub.duplicationUsed ??
+        0
+      );
+
+
+    if (
+      !Array.isArray(
+        sub.duplicationLog
+      )
+    ) {
+
+      sub.duplicationLog =
+        [];
+    }
+
+
+    /*
+     * NO tocar:
+     *
+     * lastDuplicationAt
+     *
+     * si ya existe.
+     */
+
+
+    // ==================================================
+    // 7. FECHAS
+    // ==================================================
+
+    const now =
+      new Date();
+
+
+    const startAt =
+      new Date(
+        sub.startAt
+      );
+
+
+    const endAt =
+      new Date(
+        sub.endAt
+      );
+
+
+    if (
+
+      Number.isNaN(
+        startAt.getTime()
+      ) ||
+
+      Number.isNaN(
+        endAt.getTime()
+      )
+
+    ) {
+
+      await transaction.rollback();
+
+
+      return res
+        .status(400)
+        .json({
+          message:
+            "La suscripción tiene fechas inválidas",
+        });
+    }
+
+
+    // ==================================================
+    // 8. NO VALIDAR SI YA VENCIÓ
+    // ==================================================
+
+    if (
+      endAt <= now
+    ) {
+
       sub.status =
         "canceled_expired";
+
 
       sub.paymentValidated =
         false;
 
+
       sub.canceledAt =
-        sub.canceledAt || now;
+        sub.canceledAt ||
+        now;
+
 
       sub.autoRenew =
         false;
+
 
       await sub.save({
         transaction,
       });
 
+
       await transaction.commit();
 
-      return res.status(400).json({
-        message:
-          "No se puede validar el pago porque la suscripción ya venció",
 
-        subscription: sub,
-      });
+      return res
+        .status(400)
+        .json({
+
+          message:
+            "No se puede validar el pago porque la suscripción ya venció",
+
+          subscription:
+            sub,
+        });
     }
 
-    /*
-     * =====================================================
-     * 2. SUSCRIPCIÓN EXPIRADA
-     * =====================================================
-     */
+
+    // ==================================================
+    // 9. SUSCRIPCIÓN EXPIRADA
+    // ==================================================
+
     if (
       sub.status ===
       "canceled_expired"
     ) {
+
       await transaction.rollback();
 
-      return res.status(400).json({
-        message:
-          "No se puede validar una suscripción expirada",
-      });
+
+      return res
+        .status(400)
+        .json({
+          message:
+            "No se puede validar una suscripción expirada",
+        });
     }
 
-    /*
-     * =====================================================
-     * 3. EVITAR DOBLE VALIDACIÓN
-     * =====================================================
-     */
+
+    // ==================================================
+    // 10. EVITAR DOBLE VALIDACIÓN
+    // ==================================================
+
     if (
-      sub.status === "active" &&
-      sub.paymentValidated === true
+
+      sub.status ===
+      "active" &&
+
+      sub.paymentValidated ===
+      true
+
     ) {
-      await transaction.rollback();
 
-      return res.status(200).json({
-        message:
-          "El pago ya estaba validado y la suscripción ya está habilitada",
+      /*
+       * Guardamos igual el limit corregido,
+       * por si era una fila histórica incorrecta.
+       */
 
-        subscription: sub,
+      await sub.save({
+        transaction,
       });
+
+
+      await transaction.commit();
+
+
+      return res
+        .status(200)
+        .json({
+
+          message:
+            "El pago ya estaba validado y la suscripción ya está habilitada",
+
+          subscription:
+            sub,
+
+          duplication: {
+
+            limit:
+              Number(
+                sub.duplicationLimit ||
+                0
+              ),
+
+            used:
+              Number(
+                sub.duplicationUsed ||
+                0
+              ),
+
+            remaining:
+              Math.max(
+                0,
+
+                Number(
+                  sub.duplicationLimit ||
+                  0
+                ) -
+
+                Number(
+                  sub.duplicationUsed ||
+                  0
+                )
+              ),
+          },
+        });
     }
 
-    /*
-     * =====================================================
-     * 4. SOLO VALIDAR UNA INTENCIÓN VÁLIDA
-     * =====================================================
-     */
+
+    // ==================================================
+    // 11. SOLO VALIDAR PENDIENTE
+    // ==================================================
+
     if (
-      sub.status !==
-      "pending_validation" &&
+      sub.status !== "pending_validation" ||
       sub.paymentValidated !== false
     ) {
+
       await transaction.rollback();
 
-      return res.status(409).json({
-        message:
-          "Esta suscripción no se encuentra pendiente de validación.",
 
-        code:
-          "SUBSCRIPTION_NOT_PENDING",
-      });
+      return res
+        .status(409)
+        .json({
+
+          message:
+            "Esta suscripción no se encuentra pendiente de validación.",
+
+          code:
+            "SUBSCRIPTION_NOT_PENDING",
+        });
     }
 
-    /*
-     * =====================================================
-     * 5. SI VIENE DE CANCELACIÓN VOLUNTARIA
-     * =====================================================
-     *
-     * Si la nueva empieza ahora y existe una
-     * canceled_grace todavía vigente, terminamos
-     * la anterior.
-     *
-     * IMPORTANTE:
-     * Esto sucede SOLO cuando el nuevo pago
-     * realmente fue validado.
-     */
-    if (startAt <= now) {
+
+    // ==================================================
+    // 12. CANCELACIÓN VOLUNTARIA ANTERIOR
+    // ==================================================
+
+    if (
+      startAt <= now
+    ) {
+
       const previousCanceled =
         await Subscription.findOne({
+
           where: {
+
             clientId:
               sub.clientId,
 
@@ -2599,28 +3947,45 @@ exports.validatePayment = async (req, res) => {
           },
 
           transaction,
+
           lock:
             transaction.LOCK.UPDATE,
 
           order: [
-            ["endAt", "DESC"],
-            ["id", "DESC"],
+
+            [
+              "endAt",
+              "DESC",
+            ],
+
+            [
+              "id",
+              "DESC",
+            ],
           ],
         });
 
-      if (previousCanceled) {
+
+      if (
+        previousCanceled
+      ) {
+
         previousCanceled.endAt =
           now;
 
+
         previousCanceled.status =
           "canceled_expired";
+
 
         previousCanceled.canceledAt =
           previousCanceled.canceledAt ||
           now;
 
+
         previousCanceled.autoRenew =
           false;
+
 
         await previousCanceled.save({
           transaction,
@@ -2628,30 +3993,16 @@ exports.validatePayment = async (req, res) => {
       }
     }
 
-    /*
-     * =====================================================
-     * 6. PROTECCIÓN CONTRA SOLAPAMIENTOS
-     * =====================================================
-     *
-     * Un periodo se cruza con otro cuando:
-     *
-     * other.startAt < nueva.endAt
-     * AND
-     * other.endAt > nueva.startAt
-     *
-     * Esto permite:
-     *
-     * ACTUAL
-     * -----31/08
-     *
-     * NUEVA
-     *      31/08-----
-     *
-     * porque no hay overlap real.
-     */
+
+    // ==================================================
+    // 13. PROTECCIÓN CONTRA SOLAPAMIENTO
+    // ==================================================
+
     const overlappingSubscription =
       await Subscription.findOne({
+
         where: {
+
           clientId:
             sub.clientId,
 
@@ -2660,7 +4011,8 @@ exports.validatePayment = async (req, res) => {
               sub.id,
           },
 
-          status: "active",
+          status:
+            "active",
 
           startAt: {
             [Op.lt]:
@@ -2674,102 +4026,134 @@ exports.validatePayment = async (req, res) => {
         },
 
         transaction,
+
         lock:
           transaction.LOCK.UPDATE,
 
         order: [
-          ["startAt", "DESC"],
-          ["id", "DESC"],
+
+          [
+            "startAt",
+            "DESC",
+          ],
+
+          [
+            "id",
+            "DESC",
+          ],
         ],
       });
 
-    /*
-     * Si existe una activa que se cruza
-     * y la nueva es inmediata, NO vamos
-     * a tener dos activas.
-     *
-     * La activa anterior termina ahora.
-     */
+
+    // ==================================================
+    // 14. NUEVA INMEDIATA
+    // ==================================================
+
     if (
+
       overlappingSubscription &&
+
       startAt <= now
+
     ) {
+
       overlappingSubscription.endAt =
         now;
 
+
       overlappingSubscription.status =
         "canceled_expired";
+
 
       overlappingSubscription.canceledAt =
         overlappingSubscription.canceledAt ||
         now;
 
+
       overlappingSubscription.autoRenew =
         false;
+
 
       await overlappingSubscription.save({
         transaction,
       });
     }
 
-    /*
-     * Si la nueva es FUTURA y existe una activa
-     * cuyo periodo realmente se cruza,
-     * entonces es un error de consistencia.
-     *
-     * No activamos.
-     */
+
+    // ==================================================
+    // 15. NUEVA FUTURA CON OVERLAP
+    // ==================================================
+
     if (
+
       overlappingSubscription &&
+
       startAt > now
+
     ) {
+
       await transaction.rollback();
 
-      return res.status(409).json({
-        message:
-          "La suscripción se cruza con otra suscripción activa.",
 
-        code:
-          "SUBSCRIPTION_DATE_OVERLAP",
+      return res
+        .status(409)
+        .json({
 
-        overlappingSubscriptionId:
-          overlappingSubscription.id,
-      });
+          message:
+            "La suscripción se cruza con otra suscripción activa.",
+
+          code:
+            "SUBSCRIPTION_DATE_OVERLAP",
+
+          overlappingSubscriptionId:
+            overlappingSubscription.id,
+        });
     }
 
-    /*
-     * =====================================================
-     * 7. VALIDAR PAGO
-     * =====================================================
-     *
-     * Conservamos tu helper.
-     */
-    activateFromValidation(sub);
+
+    // ==================================================
+    // 16. ACTIVAR
+    // ==================================================
+
+    activateFromValidation(
+      sub
+    );
+
 
     sub.paymentValidated =
       true;
 
+
     sub.canceledAt =
       null;
 
+
     sub.autoRenew =
       false;
+
+
+    /*
+     * El contador NO se toca aquí.
+     *
+     * Solo cambia cuando realmente
+     * se usa una duplicación/evento.
+     */
+
 
     await sub.save({
       transaction,
     });
 
-    /*
-     * =====================================================
-     * 8. VERIFICACIÓN FINAL
-     * =====================================================
-     *
-     * No debe existir otra suscripción activa
-     * con fechas superpuestas.
-     */
+
+    // ==================================================
+    // 17. VERIFICACIÓN FINAL OVERLAP
+    // ==================================================
+
     const invalidOverlap =
       await Subscription.findOne({
+
         where: {
+
           clientId:
             sub.clientId,
 
@@ -2778,7 +4162,8 @@ exports.validatePayment = async (req, res) => {
               sub.id,
           },
 
-          status: "active",
+          status:
+            "active",
 
           startAt: {
             [Op.lt]:
@@ -2794,121 +4179,233 @@ exports.validatePayment = async (req, res) => {
         transaction,
 
         order: [
-          ["startAt", "DESC"],
-          ["id", "DESC"],
+
+          [
+            "startAt",
+            "DESC",
+          ],
+
+          [
+            "id",
+            "DESC",
+          ],
         ],
       });
 
-    if (invalidOverlap) {
+
+    if (
+      invalidOverlap
+    ) {
+
       await transaction.rollback();
 
-      return res.status(409).json({
-        message:
-          "No se puede activar la suscripción porque se superpone con otra.",
 
-        code:
-          "SUBSCRIPTION_OVERLAP_DETECTED",
-      });
+      return res
+        .status(409)
+        .json({
+
+          message:
+            "No se puede activar la suscripción porque se superpone con otra.",
+
+          code:
+            "SUBSCRIPTION_OVERLAP_DETECTED",
+        });
     }
+
+
+    // ==================================================
+    // 18. COMMIT
+    // ==================================================
 
     await transaction.commit();
 
-    /*
-     * =====================================================
-     * 9. RECARGAR RELACIONES
-     * =====================================================
-     */
+
+    // ==================================================
+    // 19. RECARGAR RELACIONES
+    // ==================================================
+
     sub =
       await Subscription.findByPk(
         subscriptionId,
         {
+
           include: [
+
             {
-              model: Plan,
-              as: "plan",
+              model:
+                Plan,
+
+              as:
+                "plan",
             },
+
             {
-              model: Client,
-              as: "client",
+              model:
+                Client,
+
+              as:
+                "client",
             },
           ],
         }
       );
 
-    /*
-     * =====================================================
-     * 10. AUTO-ENROLAMIENTO
-     * =====================================================
-     *
-     * SOLO si la suscripción YA comenzó.
-     *
-     * Si es una renovación futura,
-     * todavía no debe otorgar beneficios.
-     */
+
+    // ==================================================
+    // 20. ESTADO EFECTIVO
+    // ==================================================
+
     const finalStartAt =
-      new Date(sub.startAt);
+      new Date(
+        sub.startAt
+      );
+
 
     const finalEndAt =
-      new Date(sub.endAt);
+      new Date(
+        sub.endAt
+      );
+
 
     const isCurrentlyEffective =
-      sub.status === "active" &&
-      sub.paymentValidated === true &&
+
+      sub.status ===
+      "active" &&
+
+      sub.paymentValidated ===
+      true &&
+
       finalStartAt <= now &&
+
       finalEndAt > now;
 
+
+    // ==================================================
+    // 21. AUTO ENROLL
+    // ==================================================
+
     if (
+
       isCurrentlyEffective &&
+
       typeof autoEnrollSubscriberIntoEligibleEvents ===
       "function"
+
     ) {
-      setImmediate(() => {
-        autoEnrollSubscriberIntoEligibleEvents(
-          sub.clientId
-        ).catch(
-          (autoEnrollError) => {
-            console.error(
-              "Error auto-enrolando suscriptor:",
-              autoEnrollError
+
+      setImmediate(
+        () => {
+
+          autoEnrollSubscriberIntoEligibleEvents(
+            sub.clientId
+          )
+            .catch(
+              (
+                autoEnrollError
+              ) => {
+
+                console.error(
+                  "Error auto-enrolando suscriptor:",
+                  autoEnrollError
+                );
+              }
             );
-          }
-        );
-      });
+        }
+      );
     }
 
-    return res.status(200).json({
-      message:
-        finalStartAt > now
-          ? "Pago validado. La renovación quedó programada para iniciar cuando termine la suscripción actual."
-          : "Pago validado y suscripción activada",
 
-      subscription: sub,
+    // ==================================================
+    // 22. RESPUESTA
+    // ==================================================
 
-      isCurrentlyEffective,
+    return res
+      .status(200)
+      .json({
 
-      scheduled:
-        finalStartAt > now,
-    });
+        message:
+          finalStartAt > now
 
-  } catch (err) {
-    if (!transaction.finished) {
+            ? "Pago validado. La renovación quedó programada para iniciar cuando termine la suscripción actual."
+
+            : "Pago validado y suscripción activada",
+
+
+        subscription:
+          sub,
+
+
+        duplication: {
+
+          limit:
+            Number(
+              sub.duplicationLimit ||
+              0
+            ),
+
+          used:
+            Number(
+              sub.duplicationUsed ||
+              0
+            ),
+
+          remaining:
+            Math.max(
+              0,
+
+              Number(
+                sub.duplicationLimit ||
+                0
+              ) -
+
+              Number(
+                sub.duplicationUsed ||
+                0
+              )
+            ),
+        },
+
+
+        isCurrentlyEffective,
+
+
+        scheduled:
+          finalStartAt > now,
+      });
+
+
+  } catch (
+  err
+  ) {
+
+    if (
+      !transaction.finished
+    ) {
+
       await transaction.rollback();
     }
+
 
     console.error(
       "validatePayment error:",
       err
     );
 
-    return res.status(500).json({
-      message:
-        "Error al validar pago",
 
-      error:
-        process.env.NODE_ENV ===
-          "development"
-          ? err.message
-          : undefined,
-    });
+    return res
+      .status(500)
+      .json({
+
+        message:
+          "Error al validar pago",
+
+        error:
+          process.env.NODE_ENV ===
+            "development"
+
+            ? err.message
+
+            : undefined,
+      });
   }
 };

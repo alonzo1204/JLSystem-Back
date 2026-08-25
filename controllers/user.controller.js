@@ -18,19 +18,14 @@ const ENABLE_SUBSCRIPTION_BONUS = false;
 // ======================================================
 // OBTENER SNAPSHOT DE SUSCRIPCIÓN VIGENTE
 // ======================================================
-
 async function getSubscriptionSnapshotByDni(
   dni,
-  checkedAt,
-  transaction = null
+  checkedAt
 ) {
 
   if (!dni) {
     return null;
   }
-
-  const normalizedDni =
-    String(dni).trim();
 
 
   // ==================================================
@@ -40,15 +35,12 @@ async function getSubscriptionSnapshotByDni(
   const client =
     await Client.findOne({
       where: {
-        dni: normalizedDni,
+        dni,
       },
-
       attributes: [
         "id",
         "dni",
       ],
-
-      transaction,
     });
 
 
@@ -58,16 +50,7 @@ async function getSubscriptionSnapshotByDni(
 
 
   // ==================================================
-  // 2. BUSCAR SUSCRIPCIÓN VIGENTE EN ESE INSTANTE
-  // ==================================================
-  //
-  // Seguimos la misma lógica que ya utilizas:
-  //
-  // active
-  // canceled_grace
-  //
-  // + fecha dentro del rango.
-  //
+  // 2. BUSCAR SUSCRIPCIÓN VIGENTE
   // ==================================================
 
   const subscription =
@@ -78,37 +61,51 @@ async function getSubscriptionSnapshotByDni(
         clientId:
           client.id,
 
-        status: {
-          [Op.in]: [
-            "active",
-            "canceled_grace",
-          ],
-        },
-
         startAt: {
           [Op.lte]:
             checkedAt,
         },
 
         endAt: {
-          [Op.gte]:
+          [Op.gt]:
             checkedAt,
         },
-
       },
+
+      include: [
+        {
+          model:
+            Plan,
+
+          as:
+            "plan",
+
+          required:
+            false,
+
+          attributes: [
+            "id",
+            "name",
+            "code",
+            "price",
+            "currency",
+            "interval",
+            "intervalCount",
+            "isActive",
+          ],
+        },
+      ],
 
       order: [
         [
-          "endAt",
+          "startAt",
           "DESC",
         ],
         [
-          "createdAt",
+          "id",
           "DESC",
         ],
       ],
-
-      transaction,
     });
 
 
@@ -117,36 +114,123 @@ async function getSubscriptionSnapshotByDni(
   }
 
 
+  const data =
+    subscription.toJSON();
+
+
+  const duplicationLimit =
+    Number(
+      data.duplicationLimit ??
+      0
+    );
+
+
+  const duplicationUsed =
+    Number(
+      data.duplicationUsed ??
+      0
+    );
+
+
+  const duplicationRemaining =
+    Math.max(
+      0,
+      duplicationLimit -
+      duplicationUsed
+    );
+
+
+  const duplicationLog =
+    Array.isArray(
+      data.duplicationLog
+    )
+      ? data.duplicationLog
+      : [];
+
+
   // ==================================================
-  // 3. SNAPSHOT HISTÓRICO
+  // 3. SNAPSHOT
   // ==================================================
 
   return {
 
     id:
-      subscription.id,
+      data.id,
 
     clientId:
-      subscription.clientId,
+      data.clientId,
 
     planId:
-      subscription.planId,
+      data.planId,
 
     status:
-      subscription.status,
+      data.status,
 
     startAt:
-      subscription.startAt,
+      data.startAt,
 
     endAt:
-      subscription.endAt,
+      data.endAt,
 
     autoRenew:
-      subscription.autoRenew,
+      data.autoRenew,
 
     paymentValidated:
-      subscription.paymentValidated,
+      data.paymentValidated,
 
+
+    // ==============================================
+    // PLAN
+    // ==============================================
+
+    planName:
+      data.plan?.name ??
+      null,
+
+    planCode:
+      data.plan?.code ??
+      null,
+
+    planPrice:
+      data.plan?.price ??
+      null,
+
+    planCurrency:
+      data.plan?.currency ??
+      null,
+
+    planInterval:
+      data.plan?.interval ??
+      null,
+
+    planIntervalCount:
+      data.plan?.intervalCount ??
+      null,
+
+
+    // ==============================================
+    // DUPLICACIÓN
+    // ==============================================
+
+    duplicationLimit,
+
+    duplicationUsed,
+
+    duplicationRemaining,
+
+    duplicationLog,
+
+    lastDuplicationAt:
+      data.lastDuplicationAt ??
+      null,
+
+
+    // ==============================================
+    // AUDITORÍA DEL SNAPSHOT
+    // ==============================================
+
+    snapshotAt:
+      checkedAt,
   };
 }
 
@@ -174,10 +258,13 @@ async function getSubscriptionSnapshotByDni(
 exports.create = async (req, res) => {
   try {
 
-    // Momento real que tomaremos como inicio
-    // de la transacción.
+    // ==================================================
+    // FECHA ÚNICA DE LA TRANSACCIÓN
+    // ==================================================
+
     const purchaseCreatedAt =
       new Date();
+
 
     const {
       eventId,
@@ -208,6 +295,7 @@ exports.create = async (req, res) => {
 
 
     if (!event) {
+
       return res
         .status(404)
         .json({
@@ -218,6 +306,7 @@ exports.create = async (req, res) => {
 
 
     if (!event.status) {
+
       return res
         .status(400)
         .json({
@@ -261,6 +350,7 @@ exports.create = async (req, res) => {
       ) ||
       ticketPrice <= 0
     ) {
+
       return res
         .status(400)
         .json({
@@ -276,6 +366,7 @@ exports.create = async (req, res) => {
       ) ||
       fullPayment < 0
     ) {
+
       return res
         .status(400)
         .json({
@@ -291,6 +382,7 @@ exports.create = async (req, res) => {
       ) ||
       partialPayment < 0
     ) {
+
       return res
         .status(400)
         .json({
@@ -365,10 +457,6 @@ exports.create = async (req, res) => {
       // ================================================
       // LEGACY
       // ================================================
-      //
-      // Conservamos la lógica anterior.
-      //
-      // ================================================
 
       if (
         event.raffleMode !==
@@ -390,6 +478,7 @@ exports.create = async (req, res) => {
         if (
           isNewCycle
         ) {
+
           ticketsBought = 1;
         }
 
@@ -414,11 +503,6 @@ exports.create = async (req, res) => {
 
       // ================================================
       // INCREMENTAL_POOL
-      // ================================================
-      //
-      // Solamente contamos tickets que realmente
-      // terminaron de pagarse.
-      //
       // ================================================
 
       else {
@@ -463,7 +547,7 @@ exports.create = async (req, res) => {
 
 
     // ==================================================
-    // 4. VALIDAR CAPACIDAD COMERCIAL DEL EVENTO
+    // 4. VALIDAR CAPACIDAD COMERCIAL
     // ==================================================
 
     const sold =
@@ -476,8 +560,6 @@ exports.create = async (req, res) => {
 
                 eventId,
 
-                // Los bonus NO consumen
-                // cupos comerciales vendidos.
                 isSubscriptionBonus:
                   false,
               },
@@ -485,6 +567,7 @@ exports.create = async (req, res) => {
           )
         ) || 0
       );
+
 
     if (
       ticketsBought > 0 &&
@@ -517,10 +600,13 @@ exports.create = async (req, res) => {
     let code;
 
 
-    if (dni) {
+    if (
+      dni
+    ) {
 
       const firstTx =
         await User.findOne({
+
           where: {
             dni,
           },
@@ -548,6 +634,7 @@ exports.create = async (req, res) => {
         generateCode();
     }
 
+
     // ==================================================
     // 6. DETECTAR SUSCRIPCIÓN AL MOMENTO DE LA COMPRA
     // ==================================================
@@ -564,36 +651,55 @@ exports.create = async (req, res) => {
 
 
     const hadActiveSubscriptionAtPurchase =
-      !!subscriptionSnapshot;
+      Boolean(
+        subscriptionSnapshot
+      );
 
+
+    const subscriptionIdAtPurchase =
+      subscriptionSnapshot?.id ??
+      null;
 
 
     // ==================================================
-    // 6. CREAR TRANSACCIÓN / USER
+    // 7. CREAR TRANSACCIÓN / USER
     // ==================================================
     //
     // IMPORTANTE:
     //
-    // Aquí NO se asignan tickets.
-    //
-    // Aunque:
-    //
-    // hasPaid = true
-    // ticketsBought > 0
-    //
-    // todavía esperamos la validación:
-    //
-    // status false -> true
+    // - Aquí NO se asignan raffle numbers.
+    // - Aunque hasPaid = true,
+    //   el registro entra pendiente.
+    // - La validación posterior cambia status.
     //
     // ==================================================
 
     const user =
       await User.create({
 
+        // ==============================================
+        // DATOS RECIBIDOS
+        // ==============================================
+
         ...req.body,
+
+
+        // ==============================================
+        // DATOS CONTROLADOS POR BACKEND
+        // ==============================================
+
+        eventId,
+
+        dni,
+
+        createdAt:
+          purchaseCreatedAt,
 
         amountPaid:
           finalAmountPaid,
+
+        partialAmountPaid:
+          partialPayment,
 
         code,
 
@@ -601,15 +707,20 @@ exports.create = async (req, res) => {
 
         hasPaid,
 
-        // Siempre entra pendiente de validación
+
+        // ==============================================
+        // VALIDACIÓN
+        // ==============================================
+
         status:
           false,
 
         validationStatus:
           "PENDING",
 
+
         // ==============================================
-        // PROTEGER CAMPOS INTERNOS
+        // BONUS / DUPLICACIÓN
         // ==============================================
 
         isSubscriptionBonus:
@@ -618,30 +729,37 @@ exports.create = async (req, res) => {
         subscriptionBonusOfUserId:
           null,
 
+
+        // ==============================================
+        // AUTO ENROLL / LEGACY
+        // ==============================================
+
         isFromSubscription:
           false,
 
         subIdSnapshot:
           null,
 
+        autoNote:
+          null,
+
+
         // ==============================================
-        // SNAPSHOT DE SUSCRIPCIÓN
+        // SUSCRIPCIÓN AL MOMENTO DE COMPRA
         // ==============================================
 
         hadActiveSubscriptionAtPurchase,
 
-        subscriptionIdAtPurchase:
-          subscriptionSnapshot?.id ??
-          null,
+        subscriptionIdAtPurchase,
 
         subscriptionCheckedAt,
 
         subscriptionSnapshot,
-
       });
 
+
     // ==================================================
-    // 7. RESPUESTA
+    // 8. RESPUESTA
     // ==================================================
 
     const plainUser =
@@ -656,6 +774,13 @@ exports.create = async (req, res) => {
       event.raffleMode;
 
 
+    /*
+     * Si quieres mantener el comportamiento anterior
+     * y no devolver eventId al frontend, déjalo.
+     *
+     * Si tu frontend ahora necesita eventId,
+     * elimina esta línea.
+     */
     delete plainUser.eventId;
 
 
@@ -684,7 +809,6 @@ exports.create = async (req, res) => {
       });
   }
 };
-
 
 // ======================================================
 // UTILIDAD PARA GENERAR CODE
@@ -2817,7 +2941,297 @@ exports.findUsersByEventCode =
 
 
       // ==================================================
-      // AGRUPAR POR DNI
+      // OBTENER DNIs ÚNICOS
+      // ==================================================
+
+      const uniqueDnis =
+        [
+          ...new Set(
+            users
+              .map(
+                user =>
+                  user.dni
+              )
+              .filter(Boolean)
+          ),
+        ];
+
+
+      // ==================================================
+      // OBTENER CLIENTES
+      // ==================================================
+
+      const clients =
+        await Client.findAll({
+
+          where: {
+            dni: {
+              [Op.in]:
+                uniqueDnis,
+            },
+          },
+
+          attributes: [
+            "id",
+            "dni",
+          ],
+        });
+
+
+      const clientByDni =
+        new Map();
+
+
+      for (
+        const client of clients
+      ) {
+
+        clientByDni.set(
+          client.dni,
+          client
+        );
+      }
+
+
+      // ==================================================
+      // IDS DE CLIENTES
+      // ==================================================
+
+      const clientIds =
+        clients.map(
+          client =>
+            client.id
+        );
+
+
+      // ==================================================
+      // OBTENER SUSCRIPCIONES + PLAN
+      // ==================================================
+
+      const subscriptions =
+        clientIds.length > 0
+
+          ? await Subscription.findAll({
+
+            where: {
+              clientId: {
+                [Op.in]:
+                  clientIds,
+              },
+            },
+
+            include: [
+              {
+                model:
+                  Plan,
+
+                as:
+                  "plan",
+
+                required:
+                  false,
+              },
+            ],
+
+            order: [
+              [
+                "startAt",
+                "DESC",
+              ],
+
+              [
+                "id",
+                "DESC",
+              ],
+            ],
+          })
+
+          : [];
+
+
+      // ==================================================
+      // AGRUPAR SUSCRIPCIONES POR CLIENTE
+      // ==================================================
+
+      const subscriptionsByClient =
+        new Map();
+
+
+      for (
+        const subscription of subscriptions
+      ) {
+
+        const clientId =
+          subscription.clientId;
+
+
+        if (
+          !subscriptionsByClient.has(
+            clientId
+          )
+        ) {
+
+          subscriptionsByClient.set(
+            clientId,
+            []
+          );
+        }
+
+
+        subscriptionsByClient
+          .get(clientId)
+          .push(subscription);
+      }
+
+
+      // ==================================================
+      // FUNCIÓN AUXILIAR:
+      // OBTENER SUSCRIPCIÓN RELEVANTE
+      // ==================================================
+
+      const getRelevantSubscription =
+        (user) => {
+
+          const client =
+            clientByDni.get(
+              user.dni
+            );
+
+
+          if (
+            !client
+          ) {
+
+            return null;
+          }
+
+
+          const clientSubscriptions =
+            subscriptionsByClient.get(
+              client.id
+            ) || [];
+
+
+          if (
+            clientSubscriptions.length ===
+            0
+          ) {
+
+            return null;
+          }
+
+
+          const userDate =
+            new Date(
+              user.createdAt
+            );
+
+
+          // ==============================================
+          // 1. Primero buscamos la suscripción que estaba
+          //    activa al momento de la compra.
+          // ==============================================
+
+          const activeAtPurchase =
+            clientSubscriptions.find(
+              subscription => {
+
+                if (
+                  !subscription.startAt ||
+                  !subscription.endAt
+                ) {
+
+                  return false;
+                }
+
+
+                const startAt =
+                  new Date(
+                    subscription.startAt
+                  );
+
+
+                const endAt =
+                  new Date(
+                    subscription.endAt
+                  );
+
+
+                return (
+                  userDate >= startAt &&
+                  userDate < endAt
+                );
+              }
+            );
+
+
+          if (
+            activeAtPurchase
+          ) {
+
+            return activeAtPurchase;
+          }
+
+
+          // ==============================================
+          // 2. Si esa compra fue previa a la suscripción,
+          //    buscamos una suscripción que tenga
+          //    registrado ESTE evento en duplicationLog.
+          //
+          //    Esto es importante para tu evento 31,
+          //    porque hubo compras previas que luego
+          //    fueron incluidas en la duplicación.
+          // ==============================================
+
+          const subscriptionForCurrentEvent =
+            clientSubscriptions.find(
+              subscription => {
+
+                const duplicationLog =
+                  Array.isArray(
+                    subscription.duplicationLog
+                  )
+                    ? subscription.duplicationLog
+                    : [];
+
+
+                return duplicationLog.some(
+                  log =>
+                    Number(
+                      log?.eventId
+                    ) ===
+                    Number(
+                      event.id
+                    )
+                );
+              }
+            );
+
+
+          if (
+            subscriptionForCurrentEvent
+          ) {
+
+            return subscriptionForCurrentEvent;
+          }
+
+
+          // ==============================================
+          // 3. Finalmente, la suscripción más reciente.
+          //
+          //    Esto sirve para mostrar el estado actual
+          //    del cliente aunque esa compra sea antigua.
+          // ==============================================
+
+          return (
+            clientSubscriptions[0] ||
+            null
+          );
+        };
+
+
+      // ==================================================
+      // AGRUPAR USERS POR DNI
       // ==================================================
 
       const groupMap =
@@ -2896,7 +3310,7 @@ exports.findUsersByEventCode =
 
 
       // ==================================================
-      // FORMATEAR
+      // FORMATEAR RESULTADO
       // ==================================================
 
       const result =
@@ -2904,19 +3318,252 @@ exports.findUsersByEventCode =
           user => {
 
             const {
-              event,
+              event:
+              userEvent,
               ...rest
             } =
               user.toJSON();
 
 
+            const subscription =
+              getRelevantSubscription(
+                user
+              );
+
+
+            // ==========================================
+            // SIN SUSCRIPCIÓN
+            // ==========================================
+
+            if (
+              !subscription
+            ) {
+
+              return {
+
+                ...rest,
+
+                eventCode:
+                  userEvent
+                    ?.eventCode ||
+                  null,
+
+                hadActiveSubscriptionAtPurchase:
+                  false,
+
+                subscriptionIdAtPurchase:
+                  null,
+
+                subscriptionSnapshot:
+                  null,
+              };
+            }
+
+
+            // ==========================================
+            // DATOS DE SUSCRIPCIÓN
+            // ==========================================
+
+            const subscriptionJson =
+              subscription.toJSON();
+
+
+            const plan =
+              subscriptionJson.plan ||
+              null;
+
+
+            const duplicationLimit =
+              Number(
+                subscriptionJson
+                  .duplicationLimit ??
+                0
+              );
+
+
+            const duplicationUsed =
+              Number(
+                subscriptionJson
+                  .duplicationUsed ??
+                0
+              );
+
+
+            const duplicationRemaining =
+              Math.max(
+                0,
+                duplicationLimit -
+                duplicationUsed
+              );
+
+
+            // ==========================================
+            // DUPLICATION LOG
+            // ==========================================
+
+            const duplicationLog =
+              Array.isArray(
+                subscriptionJson
+                  .duplicationLog
+              )
+                ? subscriptionJson
+                  .duplicationLog
+                : [];
+
+
+            // ==========================================
+            // ¿YA USÓ ESTE EVENTO?
+            // ==========================================
+
+            const usedInCurrentEvent =
+              duplicationLog.some(
+                log =>
+                  Number(
+                    log?.eventId
+                  ) ===
+                  Number(
+                    event.id
+                  )
+              );
+
+
+            // ==========================================
+            // ¿PUEDE DUPLICAR?
+            //
+            // Si el evento ya está registrado:
+            // puede seguir trabajando sobre ese evento.
+            //
+            // Si es otro evento:
+            // necesita cupos disponibles.
+            // ==========================================
+
+            const canDuplicate =
+              usedInCurrentEvent ||
+              duplicationRemaining > 0;
+
+
+            // ==========================================
+            // SUSCRIPCIÓN ACTIVA EN FECHA DE COMPRA
+            // ==========================================
+
+            const purchaseDate =
+              new Date(
+                user.createdAt
+              );
+
+
+            const startAt =
+              subscriptionJson
+                .startAt
+                ? new Date(
+                  subscriptionJson
+                    .startAt
+                )
+                : null;
+
+
+            const endAt =
+              subscriptionJson
+                .endAt
+                ? new Date(
+                  subscriptionJson
+                    .endAt
+                )
+                : null;
+
+
+            const hadActiveSubscriptionAtPurchase =
+              Boolean(
+                startAt &&
+                endAt &&
+                purchaseDate >=
+                startAt &&
+                purchaseDate <
+                endAt
+              );
+
+
             return {
+
               ...rest,
 
               eventCode:
-                event
+                userEvent
                   ?.eventCode ||
                 null,
+
+              hadActiveSubscriptionAtPurchase,
+
+              subscriptionIdAtPurchase:
+                hadActiveSubscriptionAtPurchase
+                  ? subscriptionJson.id
+                  : null,
+
+              subscriptionCheckedAt:
+                new Date()
+                  .toISOString(),
+
+              subscriptionSnapshot: {
+
+                id:
+                  subscriptionJson.id,
+
+                clientId:
+                  subscriptionJson.clientId,
+
+                planId:
+                  subscriptionJson.planId,
+
+                status:
+                  subscriptionJson.status,
+
+                startAt:
+                  subscriptionJson.startAt,
+
+                endAt:
+                  subscriptionJson.endAt,
+
+                autoRenew:
+                  subscriptionJson.autoRenew,
+
+                paymentValidated:
+                  subscriptionJson.paymentValidated,
+
+
+                // =============================
+                // PLAN
+                // =============================
+
+                planName:
+                  plan?.name ||
+                  null,
+
+                planCode:
+                  plan?.code ||
+                  null,
+
+
+                // =============================
+                // DUPLICACIÓN
+                // =============================
+
+                duplicationLimit,
+
+                duplicationUsed,
+
+                duplicationRemaining,
+
+                duplicationLog,
+
+                lastDuplicationAt:
+                  subscriptionJson
+                    .lastDuplicationAt ||
+                  null,
+
+                usedInCurrentEvent,
+
+                canDuplicate,
+              },
             };
           }
         );
@@ -2942,7 +3589,6 @@ exports.findUsersByEventCode =
         });
     }
   };
-
 
 // ======================================================
 // ENVIAR ENTRADAS QR
