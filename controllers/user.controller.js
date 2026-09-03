@@ -255,6 +255,7 @@ async function getSubscriptionSnapshotByDni(
 //
 // ======================================================
 
+
 exports.create = async (req, res) => {
   try {
 
@@ -273,6 +274,30 @@ exports.create = async (req, res) => {
       dni,
     } = req.body;
 
+    // ==================================================
+    // 5.1 MODO DE BENEFICIO DE SUSCRIPCIÓN
+    // ==================================================
+
+    const rawSubscriptionBenefitMode =
+      String(
+        req.body.subscriptionBenefitMode ||
+        "AUTO"
+      )
+        .trim()
+        .toUpperCase();
+
+    const allowedSubscriptionBenefitModes = [
+      "AUTO",
+      "NONE",
+      "FORCE",
+    ];
+
+    const subscriptionBenefitMode =
+      allowedSubscriptionBenefitModes.includes(
+        rawSubscriptionBenefitMode
+      )
+        ? rawSubscriptionBenefitMode
+        : "AUTO";
 
     // ==================================================
     // 1. OBTENER EVENTO
@@ -660,6 +685,24 @@ exports.create = async (req, res) => {
       subscriptionSnapshot?.id ??
       null;
 
+    // ==================================================
+    // VALIDAR FORCE
+    // ==================================================
+
+    if (
+      subscriptionBenefitMode === "FORCE" &&
+      !subscriptionSnapshot
+    ) {
+      return res
+        .status(409)
+        .json({
+          error:
+            "No se puede aplicar el beneficio",
+
+          details:
+            "El DNI no tiene una suscripción activa o válida para aplicar duplicidad.",
+        });
+    }
 
     // ==================================================
     // 7. CREAR TRANSACCIÓN / USER
@@ -755,6 +798,8 @@ exports.create = async (req, res) => {
         subscriptionCheckedAt,
 
         subscriptionSnapshot,
+
+        subscriptionBenefitMode,
       });
 
 
@@ -2116,6 +2161,8 @@ exports.update =
 
       delete updatePayload.subIdSnapshot;
 
+      delete updatePayload.subscriptionBenefitMode;
+
 
       // ==================================================
       // 3.1 NORMALIZAR STATUS
@@ -2434,17 +2481,41 @@ exports.update =
       //
       // ==================================================
 
+      // ==================================================
+      // 8. MODO DE BENEFICIO DE ESTA COMPRA
+      // ==================================================
+
+      const subscriptionBenefitMode =
+        String(
+          user.subscriptionBenefitMode ||
+          "AUTO"
+        )
+          .trim()
+          .toUpperCase();
+
+
+      // ==================================================
+      // 8. BONUS POR SUSCRIPCIÓN
+      // ==================================================
+
       const qualifiesForSubscriptionBonus =
         ENABLE_SUBSCRIPTION_BONUS === true &&
 
         isValidationTransition &&
 
+        // NONE bloquea completamente el beneficio
+        subscriptionBenefitMode !== "NONE" &&
+
+        // Debe haberse detectado una suscripción
         user.hadActiveSubscriptionAtPurchase === true &&
 
+        user.subscriptionIdAtPurchase != null &&
+
+        // Nunca duplicar un bonus
         user.isSubscriptionBonus !== true &&
 
+        // Evitar flujo legacy
         user.isFromSubscription !== true;
-
 
       if (
         qualifiesForSubscriptionBonus
@@ -2563,6 +2634,9 @@ exports.update =
 
                     subscriptionSnapshot:
                       user.subscriptionSnapshot,
+
+                    subscriptionBenefitMode:
+                      "NONE",
 
                     isFromSubscription:
                       false,

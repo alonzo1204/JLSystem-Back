@@ -183,6 +183,11 @@ const User = sequelize.define(
       type: DataTypes.INTEGER,
       allowNull: true,
     },
+    subscriptionBenefitMode: {
+      type: DataTypes.STRING(20),
+      allowNull: false,
+      defaultValue: "AUTO",
+    },
 
   },
   {
