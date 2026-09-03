@@ -13,7 +13,7 @@ const {
 } = require("../utils/emailHelper");
 
 
-const ENABLE_SUBSCRIPTION_BONUS = false;
+const ENABLE_SUBSCRIPTION_BONUS = true;
 
 // ======================================================
 // OBTENER SNAPSHOT DE SUSCRIPCIÓN VIGENTE
