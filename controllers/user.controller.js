@@ -982,6 +982,30 @@ exports.findOne =
 //
 // ======================================================
 
+function getDuplicationLimitByPlan(plan) {
+  const interval = String(
+    plan?.interval || ""
+  )
+    .trim()
+    .toLowerCase();
+
+  switch (interval) {
+    case "month":
+      return 1;
+
+    case "quarter":
+      return 3;
+
+    case "semester":
+      return 6;
+
+    case "year":
+      return 12;
+
+    default:
+      return 0;
+  }
+}
 
 async function validateSubscriptionDuplicationBenefit({
   subscriptionId,
@@ -1057,15 +1081,12 @@ async function validateSubscriptionDuplicationBenefit({
 
   const storedLimit =
     Number(
-      subscription.duplicationLimit ||
-      0
+      subscription.duplicationLimit || 0
     );
 
   const planLimit =
-    Number(
+    getDuplicationLimitByPlan(
       subscription.plan
-        ?.intervalCount ||
-      0
     );
 
   const duplicationLimit =
