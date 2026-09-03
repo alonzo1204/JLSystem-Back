@@ -1030,15 +1030,14 @@ async function validateSubscriptionDuplicationBenefit({
   ) {
     return {
       eligible: false,
-      reason: "INVALID_SUBSCRIPTION_ID",
+      reason:
+        "INVALID_SUBSCRIPTION_ID",
     };
   }
 
   /*
-   * Bloqueamos la suscripción.
-   *
-   * Así evitamos que dos validaciones simultáneas
-   * consuman el último comodín al mismo tiempo.
+   * Bloqueamos Subscription para evitar
+   * operaciones concurrentes sobre el log.
    */
   const subscription =
     await Subscription.findByPk(
@@ -1046,9 +1045,14 @@ async function validateSubscriptionDuplicationBenefit({
       {
         include: [
           {
-            model: Plan,
-            as: "plan",
-            required: true,
+            model:
+              Plan,
+
+            as:
+              "plan",
+
+            required:
+              true,
           },
         ],
 
@@ -1062,26 +1066,20 @@ async function validateSubscriptionDuplicationBenefit({
   if (!subscription) {
     return {
       eligible: false,
-      reason: "SUBSCRIPTION_NOT_FOUND",
+      reason:
+        "SUBSCRIPTION_NOT_FOUND",
     };
   }
 
-  /*
-   * No volvemos a validar la vigencia por fecha actual
-   * como condición principal.
-   *
-   * El derecho quedó congelado en la compra mediante:
-   *
-   * hadActiveSubscriptionAtPurchase
-   * subscriptionIdAtPurchase
-   *
-   * Aquí validamos que sea la misma suscripción y
-   * controlamos sus consumos.
-   */
+  /* ======================================================
+     LÍMITE
+  ====================================================== */
 
   const storedLimit =
     Number(
-      subscription.duplicationLimit || 0
+      subscription
+        .duplicationLimit ||
+      0
     );
 
   const planLimit =
@@ -1102,14 +1100,22 @@ async function validateSubscriptionDuplicationBenefit({
   ) {
     return {
       eligible: false,
-      reason: "INVALID_DUPLICATION_LIMIT",
+
+      reason:
+        "INVALID_DUPLICATION_LIMIT",
+
       subscription,
     };
   }
 
+  /* ======================================================
+     LOG
+  ====================================================== */
+
   const duplicationLog =
     normalizeDuplicationLog(
-      subscription.duplicationLog
+      subscription
+        .duplicationLog
     );
 
   const activeUsages =
@@ -1118,30 +1124,131 @@ async function validateSubscriptionDuplicationBenefit({
     );
 
   /*
-   * Fuente real:
-   * cantidad de entradas APPLIED en el log.
+   * Como ahora tenemos 1 entrada APPLIED
+   * por EVENTO:
+   *
+   * duplicationUsed = número de eventos usados.
    */
   const duplicationUsed =
     activeUsages.length;
 
-  /*
-   * No permitir más de una duplicidad
-   * en el mismo evento.
-   */
+  /* ======================================================
+     BUSCAR USO DEL MISMO EVENTO
+  ====================================================== */
+
   const eventAlreadyDuplicated =
     activeUsages.find(
       entry =>
-        Number(entry.eventId) ===
+        Number(
+          entry.eventId
+        ) ===
         normalizedEventId
-    );
+    ) || null;
 
-  if (eventAlreadyDuplicated) {
+  /* ======================================================
+     EVITAR DUPLICAR LA MISMA COMPRA DOS VECES
+  ====================================================== */
+
+  if (
+    eventAlreadyDuplicated
+  ) {
+    const originalUserIds =
+      Array.isArray(
+        eventAlreadyDuplicated
+          .originalUserIds
+      )
+        ? eventAlreadyDuplicated
+          .originalUserIds
+          .map(Number)
+        : [];
+
+    /*
+     * Compatibilidad con registros que
+     * tengan solamente originalUserId.
+     */
+    const firstOriginalUserId =
+      Number(
+        eventAlreadyDuplicated
+          .originalUserId ||
+        0
+      );
+
+    if (
+      firstOriginalUserId > 0 &&
+      !originalUserIds.includes(
+        firstOriginalUserId
+      )
+    ) {
+      originalUserIds.push(
+        firstOriginalUserId
+      );
+    }
+
+    const sourceAlreadyDuplicated =
+      originalUserIds.includes(
+        normalizedSourceUserId
+      );
+
+    if (
+      sourceAlreadyDuplicated
+    ) {
+      return {
+        eligible:
+          false,
+
+        reason:
+          "SOURCE_USER_ALREADY_DUPLICATED",
+
+        subscription,
+
+        duplicationLog,
+        activeUsages,
+
+        existingUsage:
+          eventAlreadyDuplicated,
+
+        duplicationUsed,
+        duplicationLimit,
+
+        remaining:
+          Math.max(
+            duplicationLimit -
+            duplicationUsed,
+            0
+          ),
+
+        eventAlreadyDuplicated:
+          true,
+      };
+    }
+
+    /*
+     * ====================================================
+     * REGLA IMPORTANTE
+     * ====================================================
+     *
+     * El evento YA consumió un uso.
+     *
+     * Pero esta compra específica todavía
+     * NO tiene bonus.
+     *
+     * Entonces:
+     *
+     * SÍ puede generar su propio bonus.
+     *
+     * NO aumenta duplicationUsed.
+     */
     return {
-      eligible: false,
+      eligible:
+        true,
+
       reason:
-        "DUPLICATION_ALREADY_USED_IN_EVENT",
+        "EVENT_ALREADY_USED_NEW_PURCHASE",
 
       subscription,
+
+      duplicationLog,
+      activeUsages,
 
       existingUsage:
         eventAlreadyDuplicated,
@@ -1155,62 +1262,69 @@ async function validateSubscriptionDuplicationBenefit({
           duplicationUsed,
           0
         ),
+
+      eventAlreadyDuplicated:
+        true,
+
+      consumesNewUsage:
+        false,
     };
   }
+
+  /* ======================================================
+     EVENTO TODAVÍA NO UTILIZADO
+  ====================================================== */
 
   /*
-   * Evitar procesar dos veces la misma compra original.
+   * Solo aquí revisamos si queda un uso.
+   *
+   * IMPORTANTE:
+   *
+   * Si el evento YA estaba registrado,
+   * nunca llegamos aquí.
+   *
+   * Por eso un mensual 1/1 usado en evento39
+   * puede seguir recibiendo bonus por nuevas
+   * compras del evento39.
    */
-  const sourceUserAlreadyDuplicated =
-    activeUsages.find(
-      entry =>
-        Number(entry.originalUserId) ===
-        normalizedSourceUserId
-    );
-
-  if (sourceUserAlreadyDuplicated) {
-    return {
-      eligible: false,
-      reason:
-        "SOURCE_USER_ALREADY_DUPLICATED",
-
-      subscription,
-
-      existingUsage:
-        sourceUserAlreadyDuplicated,
-
-      duplicationUsed,
-      duplicationLimit,
-
-      remaining:
-        Math.max(
-          duplicationLimit -
-          duplicationUsed,
-          0
-        ),
-    };
-  }
-
   if (
     duplicationUsed >=
     duplicationLimit
   ) {
     return {
-      eligible: false,
+      eligible:
+        false,
+
       reason:
         "DUPLICATION_LIMIT_REACHED",
 
       subscription,
 
+      duplicationLog,
+      activeUsages,
+
       duplicationUsed,
       duplicationLimit,
 
-      remaining: 0,
+      remaining:
+        0,
+
+      eventAlreadyDuplicated:
+        false,
+
+      consumesNewUsage:
+        false,
     };
   }
 
+  /* ======================================================
+     PRIMERA COMPRA DEL EVENTO
+  ====================================================== */
+
   return {
-    eligible: true,
+    eligible:
+      true,
+
     reason:
       "DUPLICATION_AVAILABLE",
 
@@ -1225,6 +1339,12 @@ async function validateSubscriptionDuplicationBenefit({
     remaining:
       duplicationLimit -
       duplicationUsed,
+
+    eventAlreadyDuplicated:
+      false,
+
+    consumesNewUsage:
+      true,
   };
 }
 
@@ -1242,21 +1362,471 @@ async function registerSubscriptionDuplicationUsage({
   const now =
     new Date();
 
+  const normalizedEventId =
+    Number(event.id);
+
+  const normalizedOriginalUserId =
+    Number(originalUser.id);
+
+  const normalizedBonusUserId =
+    Number(bonusUser.id);
+
+  const normalizedBonusQuantity =
+    Number(
+      bonusQuantity ||
+      0
+    );
+
+  const assignedTickets =
+    Array.isArray(
+      assignment?.tickets
+    )
+      ? assignment.tickets
+      : [];
+
+  const newAssignmentId =
+    assignment?.assignmentId ||
+    null;
+
   /*
-   * Número secuencial histórico.
-   *
-   * Si se revierte el uso 2, el siguiente seguirá siendo 3.
-   * No reciclamos números de uso.
+   * Trabajamos siempre contra el
+   * log más reciente que recibimos.
    */
+  const currentLog =
+    normalizeDuplicationLog(
+      duplicationLog
+    );
+
+  /* ======================================================
+     BUSCAR USO APPLIED DEL MISMO EVENTO
+  ====================================================== */
+
+  const existingUsageIndex =
+    currentLog.findIndex(
+      entry =>
+      (
+        entry.status ===
+        DUPLICATION_STATUS.APPLIED &&
+
+        Number(
+          entry.eventId
+        ) ===
+        normalizedEventId
+      )
+    );
+
+  /* ======================================================
+     CASO A:
+     EVENTO YA EXISTE
+     
+     Nueva compra → nuevo bonus
+     pero NO nuevo uso.
+  ====================================================== */
+
+  if (
+    existingUsageIndex >= 0
+  ) {
+    const existingUsage = {
+      ...currentLog[
+      existingUsageIndex
+      ],
+    };
+
+    /* ----------------------------------------------------
+       ORIGINAL USER IDS
+    ---------------------------------------------------- */
+
+    const originalUserIds =
+      Array.isArray(
+        existingUsage
+          .originalUserIds
+      )
+        ? existingUsage
+          .originalUserIds
+          .map(Number)
+        : [];
+
+    /*
+     * Compatibilidad con el
+     * originalUserId principal.
+     */
+    const previousPrimaryOriginal =
+      Number(
+        existingUsage
+          .originalUserId ||
+        0
+      );
+
+    if (
+      previousPrimaryOriginal > 0 &&
+      !originalUserIds.includes(
+        previousPrimaryOriginal
+      )
+    ) {
+      originalUserIds.push(
+        previousPrimaryOriginal
+      );
+    }
+
+    /*
+     * Seguridad extra.
+     *
+     * La validación anterior ya debería
+     * haber evitado llegar aquí con la
+     * misma compra dos veces.
+     */
+    if (
+      originalUserIds.includes(
+        normalizedOriginalUserId
+      )
+    ) {
+      throw new Error(
+        (
+          `La compra #${normalizedOriginalUserId} ` +
+          `ya está registrada en duplicationLog ` +
+          `para el evento #${normalizedEventId}.`
+        )
+      );
+    }
+
+    originalUserIds.push(
+      normalizedOriginalUserId
+    );
+
+    /* ----------------------------------------------------
+       BONUS USER IDS
+    ---------------------------------------------------- */
+
+    const bonusUserIds =
+      Array.isArray(
+        existingUsage
+          .bonusUserIds
+      )
+        ? existingUsage
+          .bonusUserIds
+          .map(Number)
+        : [];
+
+    const previousPrimaryBonus =
+      Number(
+        existingUsage
+          .bonusUserId ||
+        0
+      );
+
+    if (
+      previousPrimaryBonus > 0 &&
+      !bonusUserIds.includes(
+        previousPrimaryBonus
+      )
+    ) {
+      bonusUserIds.push(
+        previousPrimaryBonus
+      );
+    }
+
+    if (
+      !bonusUserIds.includes(
+        normalizedBonusUserId
+      )
+    ) {
+      bonusUserIds.push(
+        normalizedBonusUserId
+      );
+    }
+
+    /* ----------------------------------------------------
+       ASSIGNMENT IDS
+    ---------------------------------------------------- */
+
+    const assignmentIds =
+      Array.isArray(
+        existingUsage
+          .assignmentIds
+      )
+        ? [
+          ...existingUsage
+            .assignmentIds,
+        ]
+        : [];
+
+    const previousPrimaryAssignment =
+      existingUsage
+        .assignmentId ||
+      null;
+
+    if (
+      previousPrimaryAssignment &&
+      !assignmentIds.includes(
+        previousPrimaryAssignment
+      )
+    ) {
+      assignmentIds.push(
+        previousPrimaryAssignment
+      );
+    }
+
+    if (
+      newAssignmentId &&
+      !assignmentIds.includes(
+        newAssignmentId
+      )
+    ) {
+      assignmentIds.push(
+        newAssignmentId
+      );
+    }
+
+    /* ----------------------------------------------------
+       TICKET NUMBERS
+    ---------------------------------------------------- */
+
+    const previousTicketNumbers =
+      Array.isArray(
+        existingUsage
+          .assignedTicketNumbers
+      )
+        ? existingUsage
+          .assignedTicketNumbers
+        : [];
+
+    const assignedTicketNumbers =
+      [
+        ...new Set([
+          ...previousTicketNumbers,
+          ...assignedTickets,
+        ]),
+      ];
+
+    /* ----------------------------------------------------
+       ACTUALIZAR EL MISMO USO
+    ---------------------------------------------------- */
+
+    const updatedUsage = {
+      ...existingUsage,
+
+      /*
+       * Se conserva usageNumber,
+       * eventId, appliedAt, etc.
+       */
+
+      eventId:
+        normalizedEventId,
+
+      eventName:
+        event.name ||
+        existingUsage
+          .eventName ||
+        null,
+
+      eventCode:
+        event.eventCode ||
+        existingUsage
+          .eventCode ||
+        null,
+
+      source:
+        (
+          existingUsage.source ||
+          "SUBSCRIPTION_DUPLICATION"
+        ),
+
+      status:
+        DUPLICATION_STATUS.APPLIED,
+
+      /*
+       * Primary ID por compatibilidad.
+       */
+      originalUserId:
+        Number(
+          existingUsage
+            .originalUserId ||
+          originalUserIds[0]
+        ),
+
+      originalUserIds,
+
+      bonusUserId:
+        Number(
+          existingUsage
+            .bonusUserId ||
+          bonusUserIds[0]
+        ),
+
+      bonusUserIds,
+
+      dni:
+        existingUsage.dni ||
+        originalUser.dni ||
+        null,
+
+      /*
+       * ACUMULAR LOS TICKETS.
+       */
+      ticketsDuplicated:
+        Number(
+          existingUsage
+            .ticketsDuplicated ||
+          0
+        ) +
+        normalizedBonusQuantity,
+
+      /*
+       * Cantidad de compras que
+       * recibieron bonus.
+       */
+      sourceTransactions:
+        originalUserIds.length,
+
+      assignedTicketNumbers,
+
+      assignmentId:
+        existingUsage
+          .assignmentId ||
+        newAssignmentId ||
+        null,
+
+      assignmentIds,
+
+      /*
+       * appliedAt se conserva.
+       *
+       * Esto registra cuándo se consumió
+       * originalmente el evento.
+       */
+      appliedAt:
+        existingUsage
+          .appliedAt ||
+        now.toISOString(),
+
+      /*
+       * Nueva marca de auditoría.
+       */
+      lastUpdatedAt:
+        now.toISOString(),
+
+      revertedAt:
+        null,
+
+      revertedReason:
+        null,
+    };
+
+    /* ----------------------------------------------------
+       REEMPLAZAR SOLO ESA ENTRADA
+    ---------------------------------------------------- */
+
+    const updatedLog = [
+      ...currentLog,
+    ];
+
+    updatedLog[
+      existingUsageIndex
+    ] = updatedUsage;
+
+    /*
+     * Sigue habiendo el MISMO número
+     * de eventos APPLIED.
+     */
+    const activeUsages =
+      getActiveDuplicationUsages(
+        updatedLog
+      );
+
+    await subscription.update(
+      {
+        duplicationLimit,
+
+        /*
+         * NO incrementa por compra.
+         *
+         * Sigue siendo cantidad
+         * de eventos utilizados.
+         */
+        duplicationUsed:
+          activeUsages.length,
+
+        duplicationLog:
+          updatedLog,
+
+        lastDuplicationAt:
+          now,
+      },
+      {
+        transaction,
+      }
+    );
+
+    return {
+      usage:
+        updatedUsage,
+
+      duplicationUsed:
+        activeUsages.length,
+
+      duplicationLimit,
+
+      remaining:
+        Math.max(
+          duplicationLimit -
+          activeUsages.length,
+          0
+        ),
+
+      exhausted:
+        activeUsages.length >=
+        duplicationLimit,
+
+      /*
+       * Informativo.
+       */
+      newEventUsage:
+        false,
+
+      appendedToExistingEvent:
+        true,
+    };
+  }
+
+  /* ======================================================
+     CASO B:
+     PRIMERA COMPRA BONUS DEL EVENTO
+     
+     Aquí SÍ se consume un uso nuevo.
+  ====================================================== */
+
+  const activeBefore =
+    getActiveDuplicationUsages(
+      currentLog
+    );
+
+  if (
+    activeBefore.length >=
+    duplicationLimit
+  ) {
+    throw new Error(
+      (
+        `Subscription #${subscription.id}: ` +
+        `límite de duplicidad agotado. ` +
+        `${activeBefore.length}/${duplicationLimit}`
+      )
+    );
+  }
+
+  /* ======================================================
+     NUEVO usageNumber
+  ====================================================== */
+
   const usageNumber =
-    duplicationLog.reduce(
+    currentLog.reduce(
       (
         highest,
         entry
       ) => {
         const current =
           Number(
-            entry.usageNumber ||
+            entry
+              .usageNumber ||
             0
           );
 
@@ -1268,48 +1838,80 @@ async function registerSubscriptionDuplicationUsage({
       0
     ) + 1;
 
-  const assignedTickets =
-    Array.isArray(
-      assignment?.tickets
-    )
-      ? assignment.tickets
-      : [];
+  /* ======================================================
+     CREAR USO CANÓNICO
+  ====================================================== */
 
   const newUsage = {
     usageNumber,
 
     eventId:
-      Number(event.id),
+      normalizedEventId,
 
     eventName:
-      event.name || null,
+      event.name ||
+      null,
 
     eventCode:
-      event.eventCode || null,
-
-    originalUserId:
-      Number(originalUser.id),
-
-    bonusUserId:
-      Number(bonusUser.id),
-
-    dni:
-      originalUser.dni || null,
-
-    ticketsDuplicated:
-      Number(bonusQuantity),
-
-    assignedTicketNumbers:
-      assignedTickets,
-
-    assignmentId:
-      assignment?.assignmentId ||
+      event.eventCode ||
       null,
+
+    source:
+      "SUBSCRIPTION_DUPLICATION",
 
     status:
       DUPLICATION_STATUS.APPLIED,
 
+    /*
+     * Primary fields por compatibilidad.
+     */
+    originalUserId:
+      normalizedOriginalUserId,
+
+    bonusUserId:
+      normalizedBonusUserId,
+
+    assignmentId:
+      newAssignmentId,
+
+    /*
+     * Arrays canónicos.
+     */
+    originalUserIds: [
+      normalizedOriginalUserId,
+    ],
+
+    bonusUserIds: [
+      normalizedBonusUserId,
+    ],
+
+    assignmentIds:
+      newAssignmentId
+        ? [
+          newAssignmentId,
+        ]
+        : [],
+
+    dni:
+      originalUser.dni ||
+      null,
+
+    ticketsDuplicated:
+      normalizedBonusQuantity,
+
+    /*
+     * Primera compra del evento.
+     */
+    sourceTransactions:
+      1,
+
+    assignedTicketNumbers:
+      assignedTickets,
+
     appliedAt:
+      now.toISOString(),
+
+    lastUpdatedAt:
       now.toISOString(),
 
     revertedAt:
@@ -1320,7 +1922,7 @@ async function registerSubscriptionDuplicationUsage({
   };
 
   const updatedLog = [
-    ...duplicationLog,
+    ...currentLog,
     newUsage,
   ];
 
@@ -1333,6 +1935,10 @@ async function registerSubscriptionDuplicationUsage({
     {
       duplicationLimit,
 
+      /*
+       * Aquí sí aumenta porque es
+       * un EVENTO nuevo.
+       */
       duplicationUsed:
         activeUsages.length,
 
@@ -1366,6 +1972,12 @@ async function registerSubscriptionDuplicationUsage({
     exhausted:
       activeUsages.length >=
       duplicationLimit,
+
+    newEventUsage:
+      true,
+
+    appendedToExistingEvent:
+      false,
   };
 }
 
@@ -1996,9 +2608,12 @@ exports.update =
 
                     autoNote:
                       (
-                        `BONUS SUSCRIPCIÓN. ` +
                         `Uso ${subscriptionDuplicationValidation
-                          .duplicationUsed + 1
+                          .eventAlreadyDuplicated
+                          ? subscriptionDuplicationValidation
+                            .duplicationUsed
+                          : subscriptionDuplicationValidation
+                            .duplicationUsed + 1
                         } de ${subscriptionDuplicationValidation
                           .duplicationLimit
                         }. ` +
