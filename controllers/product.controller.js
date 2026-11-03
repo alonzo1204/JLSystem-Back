@@ -10,6 +10,8 @@ exports.getAllProducts = async (req, res) => {
   }
 };
 
+
+
 // GET one product by ID
 exports.getProductById = async (req, res) => {
   try {
@@ -71,5 +73,22 @@ exports.getPublicProducts = async (req, res) => {
     res.json(products);
   } catch (error) {
     res.status(500).json({ error: "Failed to fetch active products" });
+  }
+};
+
+// GET all products with type = 7
+exports.getPublicProductsJLO = async (req, res) => {
+  try {
+    const products = await Product.findAll({
+      where: {
+        type: 7
+      },
+      order: [["id", "DESC"]]
+    });
+
+    res.json(products);
+  } catch (error) {
+    console.error("Error fetching products:", error);
+    res.status(500).json({ error: "Failed to fetch products" });
   }
 };

@@ -7,6 +7,7 @@ const { verifyAdmin } = require("../middleware/auth");
 // 🌐 RUTAS PÚBLICAS
 //
 router.get("/public-products", productController.getPublicProducts);
+router.get("/public-products-jlo", productController.getPublicProductsJLO);
 
 
 //
