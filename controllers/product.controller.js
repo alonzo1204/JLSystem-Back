@@ -76,9 +76,11 @@ exports.getPublicProducts = async (req, res) => {
   }
 };
 
-// GET all products with type = 7
+
 exports.getPublicProductsJLO = async (req, res) => {
   try {
+    console.log("GET /public-products-jlo ejecutado");
+
     const products = await Product.findAll({
       where: {
         type: 7
@@ -86,9 +88,23 @@ exports.getPublicProductsJLO = async (req, res) => {
       order: [["id", "DESC"]]
     });
 
-    res.json(products);
+    console.log(
+      "Productos JL Originals encontrados:",
+      products.length
+    );
+
+    return res.status(200).json(products);
+
   } catch (error) {
-    console.error("Error fetching products:", error);
-    res.status(500).json({ error: "Failed to fetch products" });
+    console.error("ERROR GET PRODUCTS JLO:", {
+      name: error.name,
+      message: error.message,
+      original: error.original?.message,
+      sql: error.sql
+    });
+
+    return res.status(500).json({
+      error: "Error al obtener productos JL Originals"
+    });
   }
 };
