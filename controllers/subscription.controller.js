@@ -27,6 +27,115 @@ const SUBSCRIPTION_RENEWAL_WINDOW_DAYS = 10;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 // ======================================================
+// AUTORIZACIÓN Y PROPIEDAD
+// req.user lo define middleware/auth a partir del JWT.
+// ======================================================
+
+// Únicos campos que un cliente puede cambiar con PUT
+const CLIENT_UPDATABLE_FIELDS = [
+  "receiptImageUrl",
+  "paymentImageUrl",
+  "imgUrl",
+];
+
+function isAdmin(req) {
+  return req.user?.role === "admin";
+}
+
+function isOwner(req, clientId) {
+  const userId = Number(req.user?.id);
+
+  return (
+    req.user?.role === "client" &&
+    Number.isInteger(userId) &&
+    userId > 0 &&
+    userId === Number(clientId)
+  );
+}
+
+function canAccessClient(req, clientId) {
+  return isAdmin(req) || isOwner(req, clientId);
+}
+
+function forbidden(res) {
+  return res.status(403).json({
+    message: "No autorizado para esta operación",
+    code: "FORBIDDEN",
+  });
+}
+
+// Actualización por el propio cliente: solo el comprobante
+// de una solicitud todavía pendiente.
+async function updateOwnReceipt(req, res, subscriptionId) {
+  const sub = await Subscription.findByPk(subscriptionId);
+
+  // Mismo 404 para inexistente y ajena: no revela su existencia
+  if (!sub || !isOwner(req, sub.clientId)) {
+    return res.status(404).json({
+      message: "Suscripción no encontrada",
+    });
+  }
+
+  const body = req.body || {};
+  const fields = Object.keys(body);
+
+  const rejected = fields.filter(
+    (field) => !CLIENT_UPDATABLE_FIELDS.includes(field)
+  );
+
+  if (rejected.length > 0) {
+    return res.status(403).json({
+      message: "Solo un administrador puede modificar esos campos",
+      code: "FIELDS_NOT_ALLOWED",
+      fields: rejected,
+    });
+  }
+
+  if (fields.length === 0) {
+    return res.status(400).json({
+      message: "No hay campos para actualizar",
+    });
+  }
+
+  if (
+    sub.status !== "pending_validation" ||
+    sub.paymentValidated === true
+  ) {
+    return res.status(409).json({
+      message:
+        "Solo se puede cambiar el comprobante de una suscripción pendiente",
+      code: "SUBSCRIPTION_NOT_PENDING",
+    });
+  }
+
+  const receipt =
+    body.receiptImageUrl ?? body.paymentImageUrl ?? body.imgUrl ?? null;
+
+  if (receipt !== null && typeof receipt !== "string") {
+    return res.status(400).json({
+      message: "Comprobante inválido",
+    });
+  }
+
+  sub.receiptImageUrl = receipt || null;
+
+  await sub.save({ fields: ["receiptImageUrl"] });
+
+  const limit = Number(sub.duplicationLimit || 0);
+  const used = Number(sub.duplicationUsed || 0);
+
+  return res.json({
+    message: "Suscripción actualizada",
+    subscription: sub,
+    duplication: {
+      limit,
+      used,
+      remaining: Math.max(0, limit - used),
+    },
+  });
+}
+
+// ======================================================
 // HELPER:
 // LÍMITE DE DUPLICACIONES SEGÚN PLAN
 // ======================================================
@@ -109,6 +218,13 @@ exports.create = async (req, res) => {
           code:
             "INVALID_CLIENT_ID",
         });
+    }
+
+
+    // Un cliente solo puede solicitar para sí mismo
+    if (!canAccessClient(req, parsedClientId)) {
+      await transaction.rollback();
+      return forbidden(res);
     }
 
 
@@ -1009,6 +1125,10 @@ exports.listByClient = async (req, res) => {
       });
     }
 
+    if (!canAccessClient(req, clientId)) {
+      return forbidden(res);
+    }
+
     const now = new Date();
 
     /*
@@ -1095,6 +1215,10 @@ exports.getActiveByClient = async (
         message:
           "ID de cliente inválido",
       });
+    }
+
+    if (!canAccessClient(req, clientId)) {
+      return forbidden(res);
     }
 
     const now = new Date();
@@ -1280,7 +1404,7 @@ exports.cancel = async (req, res) => {
       ],
     });
 
-    if (!sub) {
+    if (!sub || !canAccessClient(req, sub.clientId)) {
       return res.status(404).json({
         message: "Suscripción no encontrada",
       });
@@ -1457,7 +1581,8 @@ exports.renew = async (req, res) => {
 
 
     if (
-      !originalSubscription
+      !originalSubscription ||
+      !canAccessClient(req, originalSubscription.clientId)
     ) {
 
       await transaction.rollback();
@@ -2503,6 +2628,12 @@ exports.update = async (req, res) => {
     }
 
 
+    // Todo lo que no sea administrador pasa por el camino restringido
+    if (!isAdmin(req)) {
+      return await updateOwnReceipt(req, res, subscriptionId);
+    }
+
+
     const {
 
       planId,
@@ -3338,6 +3469,11 @@ exports.update = async (req, res) => {
  */
 exports.destroy = async (req, res) => {
   try {
+    // El cliente dispone de cancelar; desactivar es solo de administrador
+    if (!isAdmin(req)) {
+      return forbidden(res);
+    }
+
     const subscriptionId = Number(req.params.id);
 
     if (!Number.isInteger(subscriptionId) || subscriptionId <= 0) {

@@ -15,6 +15,12 @@ const {
 
 const ENABLE_SUBSCRIPTION_BONUS = true;
 
+const {
+  BENEFIT_STATUSES,
+  getBenefitBlockReason,
+  getSnapshotBlockReason,
+} = require("../utils/subscriptionEligibility");
+
 // ======================================================
 // OBTENER SNAPSHOT DE SUSCRIPCIÓN VIGENTE
 // ======================================================
@@ -60,6 +66,15 @@ async function getSubscriptionSnapshotByDni(
 
         clientId:
           client.id,
+
+        // Solo suscripciones pagadas y no desactivadas
+        paymentValidated:
+          true,
+
+        status: {
+          [Op.in]:
+            BENEFIT_STATUSES,
+        },
 
         startAt: {
           [Op.lte]:
@@ -828,6 +843,9 @@ exports.create = async (req, res) => {
      */
     delete plainUser.eventId;
 
+    // Ruta pública: no exponer los datos de la suscripción del DNI enviado.
+    delete plainUser.subscriptionSnapshot;
+
 
     return res
       .status(201)
@@ -1056,6 +1074,8 @@ async function validateSubscriptionDuplicationBenefit({
   subscriptionId,
   eventId,
   sourceUserId,
+  sourceDni,
+  purchaseSnapshot,
   transaction,
 }) {
   const normalizedSubscriptionId =
@@ -1113,6 +1133,36 @@ async function validateSubscriptionDuplicationBenefit({
       eligible: false,
       reason:
         "SUBSCRIPTION_NOT_FOUND",
+    };
+  }
+
+  /* ======================================================
+     ELEGIBILIDAD: PAGADA, VIGENTE Y DEL MISMO CLIENTE
+  ====================================================== */
+
+  let blockReason =
+    getSnapshotBlockReason(purchaseSnapshot) ||
+    getBenefitBlockReason(subscription);
+
+  if (!blockReason) {
+    const owner =
+      await Client.findByPk(subscription.clientId, {
+        attributes: ["dni"],
+        transaction,
+      });
+
+    if (
+      !owner ||
+      String(owner.dni).trim() !== String(sourceDni || "").trim()
+    ) {
+      blockReason = "SUBSCRIPTION_OWNER_MISMATCH";
+    }
+  }
+
+  if (blockReason) {
+    return {
+      eligible: false,
+      reason: blockReason,
     };
   }
 
@@ -2547,6 +2597,12 @@ exports.update =
               sourceUserId:
                 user.id,
 
+              sourceDni:
+                user.dni,
+
+              purchaseSnapshot:
+                user.subscriptionSnapshot,
+
               transaction,
             });
 
@@ -3029,6 +3085,13 @@ exports.update =
 
           applied:
             !!subscriptionBonus,
+
+
+          // Motivo cuando se evaluó el beneficio y no se concedió
+          reason:
+            subscriptionDuplicationValidation?.eligible === false
+              ? subscriptionDuplicationValidation.reason
+              : null,
 
 
           subscriptionId:

@@ -18,7 +18,7 @@ router.post("/:id/validate-payment", verifyAdmin, subCtrl.validatePayment);
 router.get("/canceled",   verifyAdmin, subCtrl.listCanceled);
 
 router.put("/:id",        verifyClientOrAdmin, subCtrl.update); // editar
-router.delete("/:id",     verifyClientOrAdmin, subCtrl.destroy); // eliminar
+router.delete("/:id",     verifyAdmin, subCtrl.destroy); // eliminar (solo admin)
 
 // Acciones admin ya existentes
 router.post("/:id/cancel", verifyClientOrAdmin, subCtrl.cancel);
