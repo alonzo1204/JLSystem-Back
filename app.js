@@ -3,6 +3,7 @@ require("dotenv").config();
 // Antes de cargar nada más: sin un JWT_SECRET válido no se arranca
 require("./config/jwt").assertJwtConfig();
 const cors = require("cors");
+const helmet = require("helmet");
 const sequelize = require("./db/connection");
 const notificationSequelize = require("./db/notificationConnection");
 require("./models/event");
@@ -34,8 +35,7 @@ const corsOptions = {
       "http://localhost:4200",
       "https://jlvozpasala2025.web.app",
       "https://jlvozpasala.com",
-      'http://192.168.3.149:4200',
-      "https://85b8f7ccbd6a.ngrok-free.app"
+      'http://192.168.3.149:4200'
     ];
     if (!origin || allowedOrigins.includes(origin)) {
       callback(null, true);
@@ -48,6 +48,10 @@ const corsOptions = {
   credentials: true,
 };
 
+// Detrás del proxy de Railway: req.ip es la del visitante
+app.set("trust proxy", 1);
+// Los QR se muestran desde el dominio del front
+app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 app.use(cors(corsOptions));
 app.options("*", cors(corsOptions));
 app.use(express.json());
@@ -69,6 +73,16 @@ app.use("/api/subscriptions", require("./routes/subscription.routes"));
 app.use("/api/campaign", require("./routes/campaign.routes"));
 app.use("/api/home-content", require("./routes/homeContent.routes"));
 app.use("/api/notification", require("./routes/paymentNotification.routes"));
+
+// Errores no controlados: se registran aquí y nunca se envía el detalle
+app.use((err, _req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = err.status >= 400 && err.status < 500 ? err.status : 500;
+  if (status === 500) console.error("Error no controlado:", err);
+  return res
+    .status(status)
+    .json({ message: status === 500 ? "Error interno" : "Solicitud inválida" });
+});
 
 
 2

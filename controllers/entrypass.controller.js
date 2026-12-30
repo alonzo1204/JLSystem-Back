@@ -6,6 +6,7 @@ const path = require("path");
 const sequelize = require("../db/connection");
 const Event = require("../models/event");
 const EntryPass = require("../models/entryPass");
+const { canAccessDni } = require("../middleware/ownership");
 // ❌ QUITADO: const { customAlphabet } = require("nanoid");
 const QRCode = require("qrcode");
 const PDFDocument = require("pdfkit");
@@ -81,12 +82,6 @@ exports.generate = async (req, res, next) => {
 
     // Resolver DNI
     let effectiveDni = (dni || "").toString().trim();
-    console.log("[EntryPass.generate] body:", {
-      eventId,
-      quantity,
-      purchaseId,
-      dniBody: dni,
-    });
 
     // Un bonus de suscripción solo da números de sorteo, nunca entradas
     if (purchaseId && UserModel) {
@@ -134,8 +129,6 @@ exports.generate = async (req, res, next) => {
         (req.user && (req.user.dni || req.user.document || req.user.doc)) ||
         "";
     }
-
-    console.log("[EntryPass.generate] resolved:", { effectiveDni });
 
     if (!effectiveDni) {
       return res
@@ -192,8 +185,6 @@ exports.generate = async (req, res, next) => {
           status: "UNUSED",
         };
 
-        console.log("[EntryPass.generate] create payload:", payload);
-
         const pass = await EntryPass.create(payload, { transaction: t });
         created.push(pass);
       }
@@ -247,6 +238,14 @@ exports.setQrUrl = async (req, res, next) => {
   }
 };
 
+// Un cliente solo ve sus propios pases
+async function canAccessPasses(req, passes) {
+  for (const dni of new Set(passes.map((pass) => pass.userDni))) {
+    if (!(await canAccessDni(req, dni))) return false;
+  }
+  return true;
+}
+
 // ====== LISTADOS por purchaseId (retro-compatibilidad) ======
 /** GET /api/entry-passes/by-purchase/:purchaseId */
 exports.listByPurchase = async (req, res, next) => {
@@ -255,6 +254,9 @@ exports.listByPurchase = async (req, res, next) => {
       where: { purchaseId: req.params.purchaseId },
       order: [["id", "ASC"]],
     });
+    if (!(await canAccessPasses(req, rows))) {
+      return res.status(403).json({ message: "No autorizado" });
+    }
     res.json({ data: rows });
   } catch (e) {
     next(e);
@@ -474,6 +476,9 @@ exports.ticketPdf = async (req, res, next) => {
     const { code } = req.params;
     const pass = await EntryPass.findOne({ where: { code } });
     if (!pass) return res.status(404).send("Ticket not found");
+    if (!(await canAccessPasses(req, [pass]))) {
+      return res.status(403).json({ message: "No autorizado" });
+    }
 
     const event = await Event.findByPk(pass.eventId);
     const logoBuf = await loadLogoBuffer();
@@ -508,6 +513,9 @@ exports.purchaseTicketsPdf = async (req, res, next) => {
       order: [["id", "ASC"]],
     });
     if (!passes.length) return res.status(404).send("Tickets not found");
+    if (!(await canAccessPasses(req, passes))) {
+      return res.status(403).json({ message: "No autorizado" });
+    }
 
     const event = await Event.findByPk(passes[0].eventId);
     const logoBuf = await loadLogoBuffer();

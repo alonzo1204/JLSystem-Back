@@ -50,6 +50,8 @@ const models = {
   Event: load("models/event"),
   RaffleNumber: load("models/RaffleNumber"),
   HomeContent: load("models/homeContent"),
+  EntryPass: load("models/entryPass"),
+  Admin: load("models/admin"),
 };
 
 const raffleController = load("controllers/raffleNumber.controller");
@@ -58,6 +60,10 @@ const app = express();
 app.use(express.json());
 app.use("/api/subscriptions", load("routes/subscription.routes"));
 app.use("/api/users", load("routes/user.routes"));
+app.use("/api/clients", load("routes/client.routes"));
+app.use("/api/auth", load("routes/auth.routes"));
+app.use("/api/raffle-numbers", load("routes/raffle.routes"));
+app.use("/api/entry-passes", load("routes/entrypass.routes"));
 app.use("/api/events", load("routes/event.routes"));
 app.use("/api/home-content", load("routes/homeContent.routes"));
 

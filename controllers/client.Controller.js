@@ -18,9 +18,15 @@ const pick = (obj, allowed) =>
     Object.entries(obj || {}).filter(([k, v]) => allowed.includes(k))
   );
 
+// Mismo mínimo que el formulario de registro
+const MIN_PASSWORD_LENGTH = 6;
+// Se compara siempre contra un hash: el tiempo no revela si el correo existe
+const DUMMY_HASH = bcrypt.hashSync("sin-uso", 10);
+const isValidPassword = (value) =>
+  typeof value === "string" && value.length >= MIN_PASSWORD_LENGTH;
+
 /* --------------------- 1) Registro --------------------- */
 exports.registerClient = async (req, res) => {
-  sendTemporaryPasswordEmail
   try {
     const {
       firstName,
@@ -35,6 +41,12 @@ exports.registerClient = async (req, res) => {
       notes,
       imageUrl,
     } = req.body;
+
+    if (!isValidPassword(password)) {
+      return res.status(400).json({
+        message: `La contraseña debe tener al menos ${MIN_PASSWORD_LENGTH} caracteres.`,
+      });
+    }
 
     const existing = await Client.findOne({
       where: { [Op.or]: [{ email }, { dni }] },
@@ -100,33 +112,29 @@ exports.verifyEmail = async (req, res) => {
 /* --------------------- 3) Login --------------------- */
 exports.loginClient = async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password } = req.body || {};
+    if (typeof email !== "string" || typeof password !== "string") {
+      return res.status(400).json({ message: "Correo y contraseña requeridos" });
+    }
 
+    // El mismo mensaje si falla el correo o la contraseña. El estado de la
+    // cuenta solo se informa a quien conoce la contraseña.
     const client = await Client.findOne({ where: { email } });
-    if (!client) return res.status(401).json({ message: "Correo incorrecto" });
+    const match = await bcrypt.compare(
+      password,
+      client?.password || DUMMY_HASH
+    );
+    if (!client || !match) {
+      return res
+        .status(401)
+        .json({ message: "Correo o contraseña incorrectos" });
+    }
 
     if (!client.isVerified)
       return res.status(401).json({ message: "Cuenta no verificada" });
 
     if (!client.isActive)
       return res.status(403).json({ message: "Cuenta desactivada, contacta con soporte" });
-
-    // Validar contraseña normal o temporal
-    const match = await bcrypt.compare(password, client.password);
-
-    const tempValid =
-      client.tempPasswordExpires &&
-      new Date(client.tempPasswordExpires) > new Date() &&
-      match;
-
-    if (!match) {
-      if (!tempValid) {
-        return res
-          .status(401)
-          .json({ message: "Contraseña incorrecta o expirada." });
-      }
-    }
-
 
     const token = jwt.sign(
       { id: client.id, email: client.email, role: "client" },
@@ -252,8 +260,10 @@ exports.changePassword = async (req, res) => {
     const oldPassword = req.body.oldPassword || req.body.currentPassword || "";
     const newPassword = req.body.newPassword || "";
 
-    if (!newPassword)
-      return res.status(400).json({ message: "Nueva contraseña requerida" });
+    if (!isValidPassword(newPassword))
+      return res.status(400).json({
+        message: `La nueva contraseña debe tener al menos ${MIN_PASSWORD_LENGTH} caracteres.`,
+      });
 
     const client = await Client.findByPk(id);
     if (!client)
@@ -268,7 +278,7 @@ exports.changePassword = async (req, res) => {
     }
 
     const hashed = await bcrypt.hash(newPassword, 10);
-    await client.update({ password: hashed });
+    await client.update({ password: hashed, tempPasswordExpires: null });
 
     return res.json({ message: "Contraseña actualizada" });
   } catch (err) {

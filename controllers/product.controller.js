@@ -81,7 +81,8 @@ exports.getPublicProductsJLO = async (req, res) => {
   try {
     const products = await Product.findAll({
       where: {
-        type: 7
+        type: 7,
+        status: true,
       },
       order: [["id", "DESC"]]
     });

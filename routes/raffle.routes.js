@@ -9,6 +9,8 @@ const {
   verifyClientOrAdmin,
   verifyAdmin,
 } = require("../middleware/auth");
+const { lookupLimiter } = require("../middleware/rateLimit");
+const { verifyDniOwner } = require("../middleware/ownership");
 
 
 // ======================================================
@@ -22,10 +24,10 @@ router.post(
   raffleController.generateRaffleNumbers
 );
 
-// Consultar los números generados
+// Consultar los números generados (incluye datos de los compradores)
 router.get(
   "/raffle-numbers",
-  verifyClientOrAdmin,
+  verifyAdmin,
   raffleController.getRaffleNumbers
 );
 
@@ -39,6 +41,7 @@ router.get(
 // Consultar números por DNI
 router.get(
   "/by-dni",
+  lookupLimiter,
   raffleController.getTicketsByDni
 );
 
@@ -46,6 +49,7 @@ router.get(
 router.get(
   "/dni/:dni",
   verifyClientOrAdmin,
+  verifyDniOwner,
   raffleController.getTicketsByDniGrouped
 );
 

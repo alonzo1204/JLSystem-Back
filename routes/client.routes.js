@@ -3,15 +3,17 @@ const express = require("express");
 const router = express.Router();
 const controller = require("../controllers/client.Controller"); // <- corregido el nombre
 const { verifyAdmin,verifyToken, verifyClient, verifyClientOrAdmin, verifySelfOrAdmin } = require("../middleware/auth");
+const { loginLimiter, accountLimiter } = require("../middleware/rateLimit");
+const { verifyDniOwner } = require("../middleware/ownership");
 
 // Rutas públicas
-router.post("/register", controller.registerClient);
+router.post("/register", accountLimiter, controller.registerClient);
 router.get("/verify-email", controller.verifyEmail);
 router.post('/:id/verify', verifyAdmin, controller.adminVerifyClient);
 // (opcional) Des-verificar
 router.post('/:id/unverify', verifyAdmin, controller.adminUnverifyClient);
-router.post("/login", controller.loginClient);
-router.post("/resend-verification", controller.resendVerificationEmail);
+router.post("/login", loginLimiter, controller.loginClient);
+router.post("/resend-verification", accountLimiter, controller.resendVerificationEmail);
 
 // Rutas protegidas por token del cliente
 router.patch("/profile/:id/deactivate", verifySelfOrAdmin, controller.deactivateSelf);
@@ -20,11 +22,12 @@ router.get('/profile/me', verifyClient, controller.getMyProfile); // solo para c
 router.get('/profile/:id', verifySelfOrAdmin, controller.getClientProfile); //solo para admin
 router.put("/profile/:id", verifySelfOrAdmin, controller.updateClientProfile);
 router.put("/change-password/:id", verifySelfOrAdmin, controller.changePassword);
-router.post("/forgot-password", controller.forgotPassword);
+router.post("/forgot-password", accountLimiter, controller.forgotPassword);
 
 router.get(
   "/participation/:dni",
   verifyClientOrAdmin,
+  verifyDniOwner,
   controller.getClientParticipation
 );
 

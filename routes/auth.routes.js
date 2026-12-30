@@ -3,15 +3,22 @@ const jwt = require("jsonwebtoken");
 const { getJwtSecret } = require("../config/jwt");
 const bcrypt = require("bcrypt");
 const Admin = require("../models/admin");
+const { loginLimiter } = require("../middleware/rateLimit");
 
-router.post("/login", async (req, res) => {
-  const { email, password } = req.body;
+// Se compara siempre contra un hash: el tiempo no revela si el correo existe
+const DUMMY_HASH = bcrypt.hashSync("sin-uso", 10);
+
+router.post("/login", loginLimiter, async (req, res) => {
+  const { email, password } = req.body || {};
+  if (typeof email !== "string" || typeof password !== "string") {
+    return res.status(400).json({ message: "Correo y contraseña requeridos" });
+  }
   try {
     const admin = await Admin.findOne({ where: { email } });
-    if (!admin) return res.status(404).json({ msg: "User not found" });
-
-    const match = await bcrypt.compare(password, admin.password);
-    if (!match) return res.status(401).json({ msg: "Incorrect password" });
+    const match = await bcrypt.compare(password, admin?.password || DUMMY_HASH);
+    if (!admin || !match) {
+      return res.status(401).json({ message: "Correo o contraseña incorrectos" });
+    }
 
     const token = jwt.sign(
       { id: admin.id, role: admin.role, name: admin.name },
@@ -21,11 +28,15 @@ router.post("/login", async (req, res) => {
       }
     );
 
-    res.json({ token,       email: admin.email,
+    res.json({
+      token,
+      email: admin.email,
       name: admin.name,
-      role: admin.role });
+      role: admin.role,
+    });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error("Error en login admin:", err);
+    res.status(500).json({ message: "Error interno" });
   }
 });
 
