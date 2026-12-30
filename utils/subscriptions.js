@@ -3,74 +3,9 @@ const Plan = require("../models/plan");
 
 // utils/subscriptions.js
 
-const { Op } = require("sequelize");
 
 const { addInterval } = require("./subscriptionDate");
 
-const Subscription = require("../models/subscription");
-
-/**
- * Cancela inmediatamente otras suscripciones vigentes
- * cuando se activa una nueva.
- *
- * La suscripción indicada por keepSubId se conserva.
- */
-async function cancelOverlappingActives(
-  clientId,
-  keepSubId,
-  transaction = null
-) {
-  const now = new Date();
-
-  if (!clientId) {
-    throw new Error(
-      "clientId es obligatorio para cancelar suscripciones solapadas"
-    );
-  }
-
-  if (!keepSubId) {
-    throw new Error(
-      "keepSubId es obligatorio para conservar la suscripción actual"
-    );
-  }
-
-  const [affectedRows] = await Subscription.update(
-    {
-      status: "canceled_expired",
-      autoRenew: false,
-      canceledAt: now,
-    },
-    {
-      where: {
-        clientId,
-
-        id: {
-          [Op.ne]: keepSubId,
-        },
-
-        status: {
-          [Op.in]: [
-            "active",
-            "past_due",
-            "canceled_grace",
-          ],
-        },
-
-        startAt: {
-          [Op.lte]: now,
-        },
-
-        endAt: {
-          [Op.gt]: now,
-        },
-      },
-
-      transaction,
-    }
-  );
-
-  return affectedRows;
-}
 
 /**
  * Calcula la ventana temporal según el plan.
@@ -114,6 +49,5 @@ function computePeriod(start, plan) {
 }
 
 module.exports = {
-  cancelOverlappingActives,
   computePeriod,
 };

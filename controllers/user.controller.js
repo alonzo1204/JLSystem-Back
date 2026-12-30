@@ -20,6 +20,81 @@ const {
   lockClientByDni,
 } = require("../services/subscriptionDuplication.service");
 
+const {
+  findVerifiedEmail,
+  planDeliveries,
+} = require("../services/ticketRecipients.service");
+
+
+/**
+ * ¿La compra ya tiene números de sorteo? En LEGACY se guardan agrupados por
+ * código, no por compra: basta con que el lote del evento se haya generado.
+ */
+async function getIssuedNumbers(user, transaction) {
+  const event = await Event.findByPk(user.eventId, {
+    attributes: ["raffleMode", "ticketsGenerated"],
+    transaction,
+  });
+
+  if (event?.raffleMode === "LEGACY") {
+    return event.ticketsGenerated === true && user.status === true
+      ? "LEGACY"
+      : null;
+  }
+
+  const assigned = await RaffleNumber.count({
+    where: { userId: user.id },
+    transaction,
+  });
+  return assigned > 0 ? "POOL" : null;
+}
+
+/**
+ * Motivo por el que no se puede cambiar el titular, el evento o la cantidad
+ * de una compra, o null.
+ */
+async function getIdentityLock(user, changed, transaction) {
+  const hasBonus =
+    user.isSubscriptionBonus === true ||
+    (await User.count({
+      where: { subscriptionBonusOfUserId: user.id },
+      transaction,
+    })) > 0;
+
+  if (hasBonus) {
+    return [
+      "PURCHASE_HAS_BONUS",
+      "No se puede cambiar el evento, el DNI ni la cantidad de tickets: la compra tiene un bonus de suscripción.",
+    ];
+  }
+
+  // Sin validar no hay números ni beneficios: corregirla es legítimo
+  if (user.status !== true) return null;
+
+  if (await getIssuedNumbers(user, transaction)) {
+    return [
+      "PURCHASE_HAS_ASSIGNED_NUMBERS",
+      "No se puede cambiar el evento, el DNI ni la cantidad de tickets: la compra ya tiene números de sorteo.",
+    ];
+  }
+
+  if (
+    changed.includes("dni") &&
+    (user.hadActiveSubscriptionAtPurchase === true ||
+      (await Client.count({
+        where: { dni: String(user.dni).trim() },
+        transaction,
+      })) > 0)
+  ) {
+    return [
+      "PURCHASE_IDENTITY_LOCKED",
+      "No se puede cambiar el DNI de una compra validada que pertenece a un cliente registrado.",
+    ];
+  }
+
+  return null;
+}
+
 // ======================================================
 // OBTENER SNAPSHOT DE SUSCRIPCIÓN VIGENTE
 // ======================================================
@@ -1265,17 +1340,16 @@ exports.update =
 
 
       // ==================================================
-      // 4.1 PROTEGER COMPRAS CON BONUS
+      // 4.1 PROTEGER TITULAR, EVENTO Y CANTIDAD
       // ==================================================
       //
-      // Titular, evento y cantidad definen el bonus concedido.
-      // Cambiarlos lo dejaría sin relación con su compra. El
-      // panel reenvía todos los campos: solo cuenta un cambio real.
+      // Definen el bonus, los números y el historial. El panel
+      // reenvía todos los campos: solo cuenta un cambio real.
       //
       // ==================================================
 
-      const changesBenefitData =
-        ["eventId", "ticketsBought", "dni"].some(
+      const changedIdentity =
+        ["eventId", "ticketsBought", "dni"].filter(
           field =>
             updatePayload[field] !== undefined &&
             String(updatePayload[field]).trim() !==
@@ -1283,19 +1357,21 @@ exports.update =
         );
 
 
-      if (
-        changesBenefitData &&
-        (
-          user.isSubscriptionBonus === true ||
-          await User.count({
-            where: {
-              subscriptionBonusOfUserId:
-                user.id,
-            },
-            transaction,
-          }) > 0
-        )
-      ) {
+      const identityLock =
+        changedIdentity.length > 0
+          ? await getIdentityLock(
+            user,
+            changedIdentity,
+            transaction
+          )
+          : null;
+
+
+      if (identityLock) {
+
+        const [code, error] =
+          identityLock;
+
 
         await transaction.rollback();
 
@@ -1303,11 +1379,8 @@ exports.update =
         return res
           .status(409)
           .json({
-            error:
-              "No se puede cambiar el evento, el DNI ni la cantidad de tickets: la compra tiene un bonus de suscripción.",
-
-            code:
-              "PURCHASE_HAS_BONUS",
+            error,
+            code,
           });
       }
 
@@ -1550,71 +1623,68 @@ exports.update =
         try {
 
           // ==============================================
-          // 11.1 TODOS LOS EMAILS DEL DNI EN EVENTO
+          // 11.1 DESTINATARIOS AUTORIZADOS
+          // ==============================================
+          //
+          // El titular verificado recibe todo; el correo escrito
+          // en la compra, solo los números de esa compra. Cada
+          // dirección recibe su propio mensaje.
+          //
           // ==============================================
 
-          const emailRows =
-            await User.findAll({
-
-              where: {
-
-                eventId:
-                  user.eventId,
-
-                dni:
-                  user.dni,
-              },
-
-              attributes: [
-                "email",
+          const { deliveries, withheld } =
+            planDeliveries(
+              [
+                ...originalTickets.map(
+                  number => ({
+                    number,
+                    email:
+                      user.email,
+                    isBonus:
+                      user.isSubscriptionBonus ===
+                      true,
+                  })
+                ),
+                ...subscriptionTickets.map(
+                  number => ({
+                    number,
+                    isBonus:
+                      true,
+                  })
+                ),
               ],
-
-              raw:
-                true,
-            });
-
-
-          // ==============================================
-          // 11.2 QUITAR DUPLICADOS
-          // ==============================================
-
-          const emails =
-            [
-              ...new Set(
-                emailRows
-
-                  .map(
-                    row =>
-                      row.email
-                        ?.trim()
-                  )
-
-                  .filter(Boolean)
-              ),
-            ];
+              await findVerifiedEmail(
+                user.dni
+              )
+            );
 
 
           raffleEmail.recipients =
-            emails;
+            deliveries.map(
+              delivery =>
+                delivery.email
+            );
+
+
+          // Números sin destinatario verificado: los del bonus
+          // quedan además como aviso en revisión
+          raffleEmail.withheldTickets =
+            withheld.length;
 
 
           // ==============================================
-          // 11.3 SIN EMAIL
+          // 11.2 SIN EMAIL
           // ==============================================
 
           if (
-            emails.length ===
+            deliveries.length ===
             0
           ) {
 
             raffleEmail.error =
-              "El usuario no tiene correos registrados.";
+              "No hay un correo autorizado para recibir los números.";
 
           } else {
-
-            // ============================================
-            // 11.4 NOMBRE
-            // ============================================
 
             const fullName =
               `${user.firstName || ""} ${user.lastName || ""}`
@@ -1622,33 +1692,52 @@ exports.update =
 
 
             // ============================================
-            // 11.5 ENVIAR TODOS LOS NÚMEROS
+            // 11.3 UN ENVÍO POR DIRECCIÓN
             // ============================================
 
-            const sent =
-              await sendRaffleTicketsEmail({
+            let failed =
+              0;
 
-                emails,
 
-                fullName,
+            for (
+              const { email, tickets } of deliveries
+            ) {
 
-                dni:
-                  user.dni,
+              const sent =
+                await sendRaffleTicketsEmail({
 
-                eventName:
-                  event.name,
+                  emails: [
+                    email,
+                  ],
 
-                tickets:
-                  allAssignedTickets,
-              });
+                  fullName,
+
+                  dni:
+                    user.dni,
+
+                  eventName:
+                    event.name,
+
+                  tickets,
+                });
+
+
+              if (
+                sent !== true
+              ) {
+
+                failed +=
+                  1;
+              }
+            }
 
 
             raffleEmail.sent =
-              sent === true;
+              failed === 0;
 
 
             if (
-              !sent
+              failed > 0
             ) {
 
               raffleEmail.error =
@@ -1973,6 +2062,27 @@ exports.remove =
 
             bonusUserId:
               bonusId,
+          });
+      }
+
+
+      // Los números LEGACY no vuelven a ningún pool
+      if (
+        await getIssuedNumbers(user, transaction) ===
+        "LEGACY"
+      ) {
+
+        await transaction.rollback();
+
+
+        return res
+          .status(409)
+          .json({
+            error:
+              "No se puede eliminar: el sorteo ya generó los números de este evento.",
+
+            code:
+              "PURCHASE_HAS_ASSIGNED_NUMBERS",
           });
       }
 

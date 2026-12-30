@@ -11,6 +11,7 @@ const sequelize = require("../db/connection");
 
 const { BenefitAdminError } = require("../utils/benefitFilters");
 const { ACTIONS, recordAudit } = require("./benefitAudit.service");
+const { UNVERIFIED_RECIPIENT } = require("./benefitReview.service");
 const { select, whereOf } = require("./benefitReport.service");
 const {
   describeSelection,
@@ -425,12 +426,14 @@ async function retryTask(id, { eventId, adminId, reason }) {
          JOIN "Clients" c ON c."dni" = TRIM(u."dni")
          JOIN "Subscriptions" s ON s."clientId" = c."id"
          WHERE s."id" = :subscriptionId AND r."eventId" = :jobEventId
-           AND r."status" = 'OPEN'
+           AND r."status" = 'OPEN' AND r."reason" <> :unrelated
          ORDER BY r."id" LIMIT 50`,
         {
           replacements: {
             subscriptionId: job.subscriptionId,
             jobEventId: job.eventId,
+            // Un aviso sin destinatario no impide conceder
+            unrelated: UNVERIFIED_RECIPIENT,
           },
           type: sequelize.QueryTypes.SELECT,
           transaction,

@@ -16,7 +16,9 @@ const RaffleNumber = require("../models/RaffleNumber");
 const SubscriptionBenefitNotification = require("../models/subscriptionBenefitNotification");
 const User = require("../models/user");
 const emailHelper = require("../utils/emailHelper");
+const { UNVERIFIED_RECIPIENT, saveReview } = require("./benefitReview.service");
 const { isBenefitAdminSchemaReady } = require("./benefitSchema.service");
+const { verifiedEmailOf } = require("./ticketRecipients.service");
 
 // Margen para reunir en un correo las compras de una misma ejecución
 const GROUPING_MS = 60 * 1000;
@@ -87,11 +89,36 @@ async function claimGroup() {
   return { token, rows };
 }
 
-const release = (token, values, ids) =>
+const release = (token, values, ids, transaction) =>
   SubscriptionBenefitNotification.update(
     { leaseToken: null, leaseUntil: null, ...values },
-    { where: { leaseToken: token, ...(ids && { id: ids }) } }
+    { where: { leaseToken: token, ...(ids && { id: ids }) }, transaction }
   );
+
+// Reintentar no serviría hasta que se verifique el correo: el aviso falla ya
+// y cada compra queda en revisión
+function rejectUnverified(token, bonuses) {
+  return sequelize.transaction(async (transaction) => {
+    await release(
+      token,
+      { status: "FAILED", lastError: UNVERIFIED_RECIPIENT },
+      undefined,
+      transaction
+    );
+    for (const bonus of bonuses) {
+      await saveReview(
+        {
+          purchaseId: bonus.subscriptionBonusOfUserId,
+          reason: UNVERIFIED_RECIPIENT,
+          source: "NOTIFICATION",
+          subscriptionId: Number(bonus.subscriptionIdAtPurchase),
+          eventId: bonus.eventId,
+        },
+        transaction
+      );
+    }
+  });
+}
 
 // El error del proveedor puede citar la dirección del destinatario
 const cleanError = (error) =>
@@ -124,7 +151,9 @@ async function sendGroup({ token, rows }) {
   const { eventId, clientId } = rows[0];
   const [event, client, numbers] = await Promise.all([
     Event.findByPk(eventId, { attributes: ["name"] }),
-    Client.findByPk(clientId, { attributes: ["firstName", "lastName", "email"] }),
+    Client.findByPk(clientId, {
+      attributes: ["firstName", "lastName", "dni", "email", "isVerified"],
+    }),
     RaffleNumber.findAll({
       where: { eventId, userId: [...alive], status: "ASSIGNED" },
       attributes: ["number"],
@@ -132,25 +161,19 @@ async function sendGroup({ token, rows }) {
     }),
   ]);
 
-  // El titular y las compras que recibieron el bonus, no cualquier registro
-  // hecho con el mismo DNI
-  const emails = [
-    ...new Set(
-      [client?.email, ...bonuses.map((bonus) => bonus.email)]
-        .map((email) => email?.trim().toLowerCase())
-        .filter(Boolean)
-    ),
-  ];
-  if (!emails.length) {
-    await release(token, { status: "FAILED", lastError: "NO_RECIPIENT" });
+  // El correo reúne números de varias compras: solo puede recibirlo el titular,
+  // en su dirección verificada. Los correos de las compras no están verificados.
+  const email = bonuses.every((bonus) => verifiedEmailOf(client, bonus.dni))
+    ? verifiedEmailOf(client, client?.dni)
+    : null;
+  if (!email) {
+    await rejectUnverified(token, bonuses);
     return false;
   }
 
   await emailHelper.sendSubscriptionBonusEmail({
-    emails,
-    fullName: `${client?.firstName || bonuses[0].firstName} ${
-      client?.lastName || bonuses[0].lastName
-    }`.trim(),
+    email,
+    fullName: `${client.firstName} ${client.lastName}`.trim(),
     eventName: event?.name || "",
     bonusTickets: bonuses.reduce((sum, b) => sum + Number(b.ticketsBought), 0),
     tickets: numbers.map((row) => row.number),

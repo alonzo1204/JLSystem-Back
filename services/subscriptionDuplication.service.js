@@ -18,7 +18,6 @@ const Event = require("../models/event");
 const Plan = require("../models/plan");
 const RaffleNumber = require("../models/RaffleNumber");
 const Subscription = require("../models/subscription");
-const SubscriptionBenefitReview = require("../models/subscriptionBenefitReview");
 const User = require("../models/user");
 
 const {
@@ -29,14 +28,14 @@ const {
   getDuplicationLimitByPlan,
   requiresReview,
 } = require("../utils/subscriptionEligibility");
-const { ACTIONS, recordAudit } = require("./benefitAudit.service");
 const { enqueueBonusNotification } = require("./benefitNotification.service");
-const { isBenefitSchemaReady } = require("./benefitSchema.service");
+const { saveReview } = require("./benefitReview.service");
 const { isQrOnly } = require("./eventModality.service");
 const {
   getSelection,
   isRetroactiveEnabled,
 } = require("./retroactiveSettings.service");
+const { verifiedEmailOf } = require("./ticketRecipients.service");
 
 const ENABLE_SUBSCRIPTION_BONUS = true;
 
@@ -516,51 +515,6 @@ async function findRetroactiveSubscription({
   return { subscriptionId: id };
 }
 
-// Un caso por compra y motivo; repetirlo suma ocurrencias. Si estaba resuelto,
-// vuelve a abrirse. Uno descartado sigue cerrado, pero el panel lo señala.
-async function saveReview(review, transaction) {
-  if (!(await isBenefitSchemaReady(transaction))) return;
-
-  const previous = await SubscriptionBenefitReview.findOne({
-    where: { purchaseId: review.purchaseId, reason: review.reason },
-    transaction,
-    lock: transaction.LOCK.UPDATE,
-  });
-
-  await sequelize.query(
-    `INSERT INTO "SubscriptionBenefitReviews"
-       ("purchaseId", "reason", "source", "subscriptionId", "eventId",
-        "status", "occurrences", "createdAt", "updatedAt")
-     VALUES (:purchaseId, :reason, :source, :subscriptionId, :eventId,
-             'OPEN', 1, :now, :now)
-     ON CONFLICT ("purchaseId", "reason") DO UPDATE
-       SET "source" = EXCLUDED."source",
-           "status" = CASE "SubscriptionBenefitReviews"."status"
-                        WHEN 'RESOLVED' THEN 'OPEN'
-                        ELSE "SubscriptionBenefitReviews"."status" END,
-           "subscriptionId" = EXCLUDED."subscriptionId",
-           "eventId" = EXCLUDED."eventId",
-           "occurrences" = "SubscriptionBenefitReviews"."occurrences" + 1,
-           "updatedAt" = EXCLUDED."updatedAt"`,
-    { replacements: { ...review, now: new Date() }, transaction }
-  );
-
-  if (previous?.status === "RESOLVED") {
-    await recordAudit(
-      {
-        action: ACTIONS.REVIEW_REOPENED,
-        adminId: null,
-        eventId: review.eventId,
-        targetType: "REVIEW",
-        targetId: previous.id,
-        reason: "El motor volvió a detectar la misma inconsistencia",
-        details: { purchaseId: review.purchaseId, reason: review.reason },
-      },
-      transaction
-    );
-  }
-}
-
 // ======================================================
 // MOTOR
 // ======================================================
@@ -956,8 +910,13 @@ async function run({
 
   result.duplicationUsed = registered.duplicationUsed;
 
-  // El correo de validación ya incluye los números del bonus
-  if (result.applied && source !== SOURCES.PURCHASE_VALIDATION) {
+  // El correo de validación ya incluye los números del bonus, salvo que el
+  // titular no tenga un correo verificado: el aviso lo deja en revisión
+  if (
+    result.applied &&
+    (source !== SOURCES.PURCHASE_VALIDATION ||
+      !verifiedEmailOf(client, purchase.dni))
+  ) {
     await enqueueBonusNotification(
       { bonus, clientId: subscription.clientId },
       transaction

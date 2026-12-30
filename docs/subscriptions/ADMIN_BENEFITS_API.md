@@ -1,6 +1,6 @@
 # API · Administración de beneficios
 
-Contrato para el panel administrativo (Angular). Backend: MP05.
+Contrato para el panel administrativo (Angular). Backend: MP05 y MP06-A.
 
 ## 1. Convenciones
 
@@ -293,6 +293,8 @@ Responde `{ "task": { ... }, "automationEnabled": true }`. El administrador auto
 
 `GET /notifications`. Filtros: `status`, `eventId`, `clientId`, `purchaseId`. Hay un aviso por bonus; los del mismo cliente y evento salen en un solo correo.
 
+**Solo se envían al correo verificado del titular.** Si no lo tiene, el aviso queda `FAILED` con `lastError: "NOTIFICATION_RECIPIENT_UNVERIFIED"` y se abre una revisión con ese motivo. El bonus no se pierde. Para resolverlo: verificar el correo del cliente (`POST /api/clients/:id/verify`), reenviar el aviso y cerrar la revisión.
+
 ```json
 {
   "id": 4, "bonusUserId": 501, "purchaseId": 500, "eventId": 41, "clientId": 12,
@@ -358,12 +360,41 @@ Muestra los datos, pide el límite **total** y repite la misma petición:
 | Operación | Respuesta |
 |---|---|
 | `PUT /api/users/:id` que cambia `eventId`, `dni` o `ticketsBought` de una compra con bonus, o del bonus | `409 PURCHASE_HAS_BONUS` |
+| `PUT /api/users/:id` que cambia esos campos en una compra validada con números | `409 PURCHASE_HAS_ASSIGNED_NUMBERS` |
+| `PUT /api/users/:id` que cambia el `dni` de una compra validada de un cliente registrado, o cubierta por una suscripción | `409 PURCHASE_IDENTITY_LOCKED` |
+| `DELETE /api/users/:id` en un evento tradicional con números ya generados | `409 PURCHASE_HAS_ASSIGNED_NUMBERS` |
 | `DELETE /api/users/:id` de una compra con bonus | `409 PURCHASE_HAS_BONUS` con `bonusUserId` |
 | `DELETE /api/users/:id` de un bonus | `409 SUBSCRIPTION_BONUS_PROTECTED` con `bonusUserId` |
 
 En estas rutas el texto viene en `error`, no en `message`. Reenviar los mismos valores no es un cambio.
 
 **Cambio respecto a antes:** eliminar una compra con bonus borraba ambos. El panel debe mostrar el conflicto.
+
+Al validar una compra, `raffleEmail.recipients` lista las direcciones que recibieron correo y `raffleEmail.withheldTickets` cuántos números no se enviaron por falta de un correo verificado.
+
+### Otras protecciones
+
+| Operación | Respuesta |
+|---|---|
+| `PUT /api/clients/profile/:id` con otro `dni` | `409 CLIENT_DNI_LOCKED` |
+| `DELETE /api/clients/:id` con suscripciones o compras validadas | `409 CLIENT_HAS_HISTORY`. Ofrecer desactivar |
+| `DELETE /api/plans/:id` con suscripciones | `409 PLAN_HAS_SUBSCRIPTIONS`. Ofrecer desactivar |
+| `PUT /api/plans/:id` que cambia `interval` o `intervalCount` con suscripciones | `409 PLAN_TERMS_LOCKED` |
+| `PUT /api/events/:id` que cambia `raffleMode` con números o bonus | `409 RAFFLE_MODE_LOCKED` (texto en `error`) |
+| `POST /api/entry-passes/generate` con el `purchaseId` de un bonus | `409 BONUS_NOT_VALID_FOR_ENTRY_PASS` |
+
+- `PUT /api/events/:id` ignora `ticketsGenerated` y `raffleCurrentCapacity`.
+- `/api/campaign/*` exige rol `admin`. `POST /start` agrega `withheldTickets`, y `totalUsers` cuenta envíos: un DNI puede tener varios.
+- `/api/clients/profile/:id` y `/change-password/:id`: solo el propio cliente o un administrador (`403`).
+
+### Suscripciones que se cruzan
+
+| Operación | Respuesta |
+|---|---|
+| `POST /api/subscriptions/:id/validate-payment` | `409 SUBSCRIPTION_DATE_OVERLAP` con `overlappingSubscriptionId` |
+| `PUT /api/subscriptions/:id` que activa o cambia fechas | `409 SUBSCRIPTION_OVERLAP_DETECTED` con `overlappingSubscription` (`id`, `startAt`, `endAt`) |
+
+Ninguna operación cancela otra suscripción activa por su cuenta: el administrador decide cuál conservar. Las renovaciones que empiezan al terminar la anterior no se cruzan. Validar un pago sí termina la suscripción que el cliente había cancelado y seguía en gracia.
 
 ## 13. Modalidad QR
 

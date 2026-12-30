@@ -7,7 +7,6 @@ const Subscription = require("../models/subscription");
 
 const { addInterval } = require("../utils/subscriptionDate");
 const { getDuplicationLimitByPlan } = require("../utils/subscriptionEligibility");
-const { cancelOverlappingActives } = require("../utils/subscriptions");
 const {
   activationState,
   onSubscriptionSaved,
@@ -16,6 +15,10 @@ const { ACTIONS, recordAudit } = require("../services/benefitAudit.service");
 const {
   countRegisteredUsages,
 } = require("../services/subscriptionDuplication.service");
+const {
+  findOverlap,
+  grantsBenefits,
+} = require("../services/subscriptionOverlap.service");
 
 const {
   activateFromValidation,
@@ -2707,6 +2710,17 @@ exports.update = async (req, res) => {
       );
 
 
+    const beforeOverlapState = {
+      grants:
+        grantsBenefits(
+          sub
+        ),
+      startAt:
+        new Date(sub.startAt).getTime(),
+      endAt:
+        new Date(sub.endAt).getTime(),
+    };
+
     const previousDuplicationLimit =
       Number(
         sub.duplicationLimit || 0
@@ -3315,71 +3329,26 @@ exports.update = async (req, res) => {
 
 
     // ==================================================
-    // 11. PROTECCIÓN SOLAPAMIENTO
+    // 11. ¿LA EDICIÓN PUEDE CREAR UN SOLAPAMIENTO?
+    // ==================================================
+    //
+    // Solo si empieza a conceder beneficios o cambia su periodo.
+    // Un cruce anterior no impide editar otros datos. Se
+    // comprueba al guardar, con el cliente bloqueado.
+    //
     // ==================================================
 
-    if (
-      sub.status ===
-      "active"
-    ) {
-
-      const overlappingSubscription =
-        await Subscription.findOne({
-
-          where: {
-
-            clientId:
-              sub.clientId,
-
-            id: {
-              [Op.ne]:
-                sub.id,
-            },
-
-            status:
-              "active",
-
-            startAt: {
-              [Op.lt]:
-                finalEndAt,
-            },
-
-            endAt: {
-              [Op.gt]:
-                finalStartAt,
-            },
-          },
-        });
-
-
-      if (
-        overlappingSubscription
-      ) {
-
-        return res
-          .status(409)
-          .json({
-
-            message:
-              "No se puede activar la suscripción porque su periodo se cruza con otra suscripción activa.",
-
-            code:
-              "SUBSCRIPTION_OVERLAP_DETECTED",
-
-            overlappingSubscription: {
-
-              id:
-                overlappingSubscription.id,
-
-              startAt:
-                overlappingSubscription.startAt,
-
-              endAt:
-                overlappingSubscription.endAt,
-            },
-          });
-      }
-    }
+    const mayCreateOverlap =
+      grantsBenefits(
+        sub
+      ) &&
+      (
+        !beforeOverlapState.grants ||
+        beforeOverlapState.startAt !==
+        finalStartAt.getTime() ||
+        beforeOverlapState.endAt !==
+        finalEndAt.getTime()
+      );
 
 
     // ==================================================
@@ -3468,6 +3437,35 @@ exports.update = async (req, res) => {
         }
 
 
+        const overlap =
+          mayCreateOverlap
+            ? await findOverlap({
+              subscription:
+                sub,
+              startAt:
+                finalStartAt,
+              endAt:
+                finalEndAt,
+              transaction,
+            })
+            : null;
+
+
+        if (
+          overlap
+        ) {
+
+          throw Object.assign(
+            new Error("Periodo cruzado"),
+            {
+              code:
+                "SUBSCRIPTION_OVERLAP_DETECTED",
+              overlap,
+            }
+          );
+        }
+
+
         await sub.save({
           transaction,
         });
@@ -3542,10 +3540,6 @@ exports.update = async (req, res) => {
       "active"
     ) {
 
-      await cancelOverlappingActives(
-        sub.clientId,
-        sub.id
-      );
 
 
       if (
@@ -3639,6 +3633,30 @@ exports.update = async (req, res) => {
             "El consumo de la suscripción cambió durante la edición. Vuelve a intentarlo.",
           code:
             err.code,
+        });
+    }
+
+
+    if (
+      err.code ===
+      "SUBSCRIPTION_OVERLAP_DETECTED"
+    ) {
+
+      return res
+        .status(409)
+        .json({
+          message:
+            "No se puede guardar: el periodo se cruza con otra suscripción vigente del cliente.",
+          code:
+            err.code,
+          overlappingSubscription: {
+            id:
+              err.overlap.id,
+            startAt:
+              err.overlap.startAt,
+            endAt:
+              err.overlap.endAt,
+          },
         });
     }
 
@@ -4345,99 +4363,24 @@ exports.validatePayment = async (
     // ==================================================
     // 13. PROTECCIÓN CONTRA SOLAPAMIENTO
     // ==================================================
+    //
+    // Nunca se vence otra suscripción en silencio: el
+    // administrador decide cuál se conserva.
+    //
+    // ==================================================
 
     const overlappingSubscription =
-      await Subscription.findOne({
-
-        where: {
-
-          clientId:
-            sub.clientId,
-
-          id: {
-            [Op.ne]:
-              sub.id,
-          },
-
-          status:
-            "active",
-
-          startAt: {
-            [Op.lt]:
-              endAt,
-          },
-
-          endAt: {
-            [Op.gt]:
-              startAt,
-          },
-        },
-
-        transaction,
-
-        lock:
-          transaction.LOCK.UPDATE,
-
-        order: [
-
-          [
-            "startAt",
-            "DESC",
-          ],
-
-          [
-            "id",
-            "DESC",
-          ],
-        ],
-      });
-
-
-    // ==================================================
-    // 14. NUEVA INMEDIATA
-    // ==================================================
-
-    if (
-
-      overlappingSubscription &&
-
-      startAt <= now
-
-    ) {
-
-      overlappingSubscription.endAt =
-        now;
-
-
-      overlappingSubscription.status =
-        "canceled_expired";
-
-
-      overlappingSubscription.canceledAt =
-        overlappingSubscription.canceledAt ||
-        now;
-
-
-      overlappingSubscription.autoRenew =
-        false;
-
-
-      await overlappingSubscription.save({
+      await findOverlap({
+        subscription:
+          sub,
+        startAt,
+        endAt,
         transaction,
       });
-    }
 
-
-    // ==================================================
-    // 15. NUEVA FUTURA CON OVERLAP
-    // ==================================================
 
     if (
-
-      overlappingSubscription &&
-
-      startAt > now
-
+      overlappingSubscription
     ) {
 
       await transaction.rollback();
@@ -4446,9 +4389,8 @@ exports.validatePayment = async (
       return res
         .status(409)
         .json({
-
           message:
-            "La suscripción se cruza con otra suscripción activa.",
+            "La suscripción se cruza con otra suscripción vigente del cliente.",
 
           code:
             "SUBSCRIPTION_DATE_OVERLAP",
@@ -4497,74 +4439,6 @@ exports.validatePayment = async (
     await sub.save({
       transaction,
     });
-
-
-    // ==================================================
-    // 17. VERIFICACIÓN FINAL OVERLAP
-    // ==================================================
-
-    const invalidOverlap =
-      await Subscription.findOne({
-
-        where: {
-
-          clientId:
-            sub.clientId,
-
-          id: {
-            [Op.ne]:
-              sub.id,
-          },
-
-          status:
-            "active",
-
-          startAt: {
-            [Op.lt]:
-              endAt,
-          },
-
-          endAt: {
-            [Op.gt]:
-              startAt,
-          },
-        },
-
-        transaction,
-
-        order: [
-
-          [
-            "startAt",
-            "DESC",
-          ],
-
-          [
-            "id",
-            "DESC",
-          ],
-        ],
-      });
-
-
-    if (
-      invalidOverlap
-    ) {
-
-      await transaction.rollback();
-
-
-      return res
-        .status(409)
-        .json({
-
-          message:
-            "No se puede activar la suscripción porque se superpone con otra.",
-
-          code:
-            "SUBSCRIPTION_OVERLAP_DETECTED",
-        });
-    }
 
 
     // La evaluación retroactiva queda guardada con la activación

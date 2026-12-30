@@ -1,6 +1,11 @@
 const express = require("express");
 
+const { verifyAdmin } = require("../middleware/auth");
+
 const router = express.Router();
+
+// Envía correos masivos y expone participantes: solo administradores
+router.use(verifyAdmin);
 
 const {
 

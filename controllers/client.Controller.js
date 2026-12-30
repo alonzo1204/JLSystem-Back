@@ -9,6 +9,7 @@ const Client = require("../models/client");
 const EmailVerification = require("../models/emailVerification");
 const User = require("../models/user");
 const Event = require("../models/event");
+const Subscription = require("../models/subscription");
 const { sendVerificationEmail, sendTemporaryPasswordEmail } = require("../utils/emailHelper");
 const { generateTempPassword } = require("../utils/passwordHelper");
 /* --------------------- Helpers --------------------- */
@@ -80,7 +81,7 @@ exports.verifyEmail = async (req, res) => {
   try {
     const { token } = req.query;
     const record = await EmailVerification.findOne({ where: { token } });
-    if (!record)
+    if (!record || new Date(record.expiresAt) <= new Date())
       return res.status(400).json({ message: "Token inválido o expirado." });
 
     await Client.update(
@@ -159,7 +160,9 @@ exports.getClientProfile = async (req, res) => {
     if (!Number.isFinite(id))
       return res.status(400).json({ message: "ID inválido" });
 
-    const client = await Client.findByPk(id);
+    const client = await Client.findByPk(id, {
+      attributes: { exclude: ["password"] },
+    });
     if (!client)
       return res.status(404).json({ message: "Cliente no encontrado" });
 
@@ -173,7 +176,9 @@ exports.getClientProfile = async (req, res) => {
 // GET /clients/profile/me (solo cliente autenticado)
 exports.getMyProfile = async (req, res) => {
   try {
-    const client = await Client.findByPk(Number(req.user?.id));
+    const client = await Client.findByPk(Number(req.user?.id), {
+      attributes: { exclude: ["password"] },
+    });
     if (!client)
       return res.status(404).json({ message: "Cliente no encontrado" });
     return res.json({ client });
@@ -190,6 +195,23 @@ exports.updateClientProfile = async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isFinite(id))
       return res.status(400).json({ message: "ID inválido" });
+
+    // El DNI enlaza compras, bonus, números y suscripciones: no se cambia aquí.
+    // Antes se ignoraba y se respondía que el perfil estaba actualizado.
+    if (req.body?.dni !== undefined) {
+      const current = await Client.findByPk(id, { attributes: ["dni"] });
+
+      if (
+        current &&
+        String(req.body.dni ?? "").trim() !== String(current.dni).trim()
+      ) {
+        return res.status(409).json({
+          message:
+            "El DNI no se puede cambiar: enlaza las compras y suscripciones del cliente.",
+          code: "CLIENT_DNI_LOCKED",
+        });
+      }
+    }
 
     // Solo campos permitidos:
     const body = pick(req.body, [
@@ -298,9 +320,36 @@ exports.deleteClient = async (req, res) => {
     if (!Number.isFinite(id))
       return res.status(400).json({ message: "ID inválido" });
 
-    const deleted = await Client.destroy({ where: { id } });
-    if (!deleted) {
+    const result = await Client.sequelize.transaction(async (transaction) => {
+      const client = await Client.findByPk(id, {
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!client) return "NOT_FOUND";
+
+      // La base dejaría sus suscripciones sin titular, y otra persona podría
+      // registrarse con ese DNI y heredar sus compras
+      const history =
+        (await Subscription.count({ where: { clientId: id }, transaction })) ||
+        (await User.count({
+          where: { dni: client.dni, status: true },
+          transaction,
+        }));
+      if (history) return "HAS_HISTORY";
+
+      await client.destroy({ transaction });
+      return "DELETED";
+    });
+
+    if (result === "NOT_FOUND") {
       return res.status(404).json({ message: "Cliente no encontrado" });
+    }
+    if (result === "HAS_HISTORY") {
+      return res.status(409).json({
+        message:
+          "El cliente tiene suscripciones o compras validadas: desactiva la cuenta en lugar de eliminarla.",
+        code: "CLIENT_HAS_HISTORY",
+      });
     }
     return res.json({ message: "Cliente eliminado correctamente" });
   } catch (error) {
@@ -323,7 +372,8 @@ exports.resendVerificationEmail = async (req, res) => {
       return res.status(400).json({ message: "La cuenta ya fue verificada" });
 
     const token = crypto.randomBytes(32).toString("hex");
-    await EmailVerification.create({ email, token });
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    await EmailVerification.create({ email: client.email, token, expiresAt });
     await sendVerificationEmail(email, token);
 
     return res.json({ message: "Correo de verificación reenviado con éxito" });

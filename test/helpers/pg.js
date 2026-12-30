@@ -34,12 +34,19 @@ function stubModule(file, exports) {
   const resolved = require.resolve(path.join(root, file));
   require.cache[resolved] = { id: resolved, filename: resolved, loaded: true, exports };
 }
+// Correos de números de compra "enviados" (nada sale del proceso)
+const raffleEmails = [];
 stubModule("utils/emailHelper", {
   sendSubscriptionEmail: async () => true,
   sendCancellationEmail: async () => true,
-  sendRaffleTicketsEmail: async () => true,
+  sendRaffleTicketsEmail: async (data) => {
+    raffleEmails.push(data);
+    return true;
+  },
   sendEntryQrEmail: async () => true,
   sendSubscriptionBonusEmail: async () => true,
+  sendVerificationEmail: async () => true,
+  sendTemporaryPasswordEmail: async () => true,
 });
 stubModule("services/autoEnroll.service", {
   autoEnrollSubscribersForEvent: async () => {},
@@ -64,6 +71,8 @@ const models = {
   TaskState: load("models/subscriptionBenefitTaskState"),
   Resolution: load("models/subscriptionBenefitReviewResolution"),
   Notification: load("models/subscriptionBenefitNotification"),
+  EntryPass: load("models/entryPass"),
+  EmailVerification: load("models/emailVerification"),
 };
 
 const app = express();
@@ -71,6 +80,10 @@ app.use(express.json());
 app.use("/api/subscriptions", load("routes/subscription.routes"));
 app.use("/api/users", load("routes/user.routes"));
 app.use("/api/events", load("routes/event.routes"));
+app.use("/api/clients", load("routes/client.routes"));
+app.use("/api/plans", load("routes/plan.routes"));
+app.use("/api/entry-passes", load("routes/entrypass.routes"));
+app.use("/api/campaign", load("routes/campaign.routes"));
 
 const token = jwt.sign({ id: 7, role: "admin" }, process.env.JWT_SECRET);
 const clientToken = jwt.sign({ id: 1, role: "client" }, process.env.JWT_SECRET);
@@ -102,6 +115,7 @@ async function stop() {
 }
 
 async function reset() {
+  raffleEmails.length = 0;
   await sequelize.truncate({ cascade: true, restartIdentity: true });
 }
 
@@ -195,7 +209,7 @@ const numbersOf = (client) =>
   models.RaffleNumber.count({ where: { dni: client.dni, status: "ASSIGNED" } });
 
 module.exports = {
-  enabled, sequelize, models, load, start, stop, reset, call, clientToken,
+  enabled, sequelize, models, raffleEmails, load, start, stop, reset, call, clientToken,
   inDays, dateOnly, createPlan, createClient, createEvent, createSubscription,
   buy, validate, activate, select, bonusesOf, numbersOf,
 };

@@ -58,6 +58,16 @@ const verifyClientOrAdmin = (req, res, next) => {
   });
 };
 
+/* Admin, o el cliente dueño de :id */
+const verifySelfOrAdmin = (req, res, next) => {
+  return verifyClientOrAdmin(req, res, () => {
+    if (req.user.role === "admin" || String(req.user.id) === req.params.id) {
+      return next();
+    }
+    return res.status(403).json({ message: "No autorizado" });
+  });
+};
+
 /* ==========================================================
    API KEY (PAYCAP WEBHOOK)
 ========================================================== */
@@ -95,4 +105,4 @@ const verifyApiKey = (req, res, next) => {
 };
 
 
-module.exports = { optionalAuth, verifyToken, verifyAdmin, verifyClient, verifyClientOrAdmin, verifyApiKey };
+module.exports = { optionalAuth, verifyToken, verifyAdmin, verifyClient, verifyClientOrAdmin, verifySelfOrAdmin, verifyApiKey };

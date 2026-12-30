@@ -88,6 +88,21 @@ exports.generate = async (req, res, next) => {
       dniBody: dni,
     });
 
+    // Un bonus de suscripción solo da números de sorteo, nunca entradas
+    if (purchaseId && UserModel) {
+      const source = await UserModel.findByPk(purchaseId, {
+        attributes: ["id", "isSubscriptionBonus"],
+      });
+
+      if (source?.isSubscriptionBonus === true) {
+        return res.status(409).json({
+          message:
+            "Un bonus de suscripción no genera pases de ingreso. Usa la compra original.",
+          code: "BONUS_NOT_VALID_FOR_ENTRY_PASS",
+        });
+      }
+    }
+
     if (!effectiveDni && purchaseId) {
       // mapea purchaseId (Users.id) -> dni
       let UserModel = null;

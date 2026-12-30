@@ -3,7 +3,13 @@ const { Op } = require("sequelize");
 const Event = require("../models/event");
 const RaffleNumber = require("../models/RaffleNumber");
 
+const Client = require("../models/client");
+const User = require("../models/user");
 const EmailQueueService = require("../services/emailQueue.service");
+const {
+    planDeliveries,
+    verifiedEmailOf
+} = require("../services/ticketRecipients.service");
 
 /**
  * ======================================================
@@ -80,69 +86,80 @@ exports.startCampaign = async (req, res) => {
         }
 
         //--------------------------------------------------
-        // Agrupar por DNI
+        // Agrupar por DNI (los números sin asignar no tienen)
         //--------------------------------------------------
 
-        const groupedUsers = {};
+        const groups = new Map();
 
         for (const row of raffleNumbers) {
 
-            if (!groupedUsers[row.dni]) {
+            if (!row.dni) continue;
 
-                groupedUsers[row.dni] = {
+            if (!groups.has(row.dni)) groups.set(row.dni, []);
 
-                    dni: row.dni,
-
-                    firstName: row.name,
-
-                    lastName: "",
-
-                    fullName: row.name,
-
-                    emails: [],
-
-                    tickets: []
-
-                };
-
-            }
-
-            //-----------------------------------------
-            // Correos
-            //-----------------------------------------
-
-            if (
-
-                row.email &&
-                !groupedUsers[row.dni].emails.includes(row.email)
-
-            ) {
-
-                groupedUsers[row.dni].emails.push(
-
-                    row.email
-
-                );
-
-            }
-
-            //-----------------------------------------
-            // Ticket
-            //-----------------------------------------
-
-            groupedUsers[row.dni].tickets.push(
-
-                row.number
-
-            );
+            groups.get(row.dni).push(row);
 
         }
 
         //--------------------------------------------------
-        // Convertir a arreglo
+        // Un envío por dirección: cada una recibe solo los
+        // números que le corresponden
         //--------------------------------------------------
 
-        const users = Object.values(groupedUsers);
+        const [clients, bonuses] = await Promise.all([
+
+            Client.findAll({
+                where: { dni: [...groups.keys()], isVerified: true },
+                attributes: ["dni", "email", "isVerified"]
+            }),
+
+            User.findAll({
+                where: { eventId, isSubscriptionBonus: true },
+                attributes: ["id"]
+            })
+
+        ]);
+
+        const clientByDni = new Map(clients.map((c) => [c.dni, c]));
+        const bonusIds = new Set(bonuses.map((b) => b.id));
+
+        const users = [];
+        let withheldTickets = 0;
+
+        for (const [dni, rows] of groups) {
+
+            const { deliveries, withheld } = planDeliveries(
+                rows.map((row) => ({
+                    number: row.number,
+                    email: row.email,
+                    isBonus: bonusIds.has(row.userId)
+                })),
+                verifiedEmailOf(clientByDni.get(dni), dni)
+            );
+
+            withheldTickets += withheld.length;
+
+            const participant = {
+                dni,
+                firstName: rows[0].name,
+                lastName: "",
+                fullName: rows[0].name
+            };
+
+            for (const { email, tickets } of deliveries) {
+                users.push({ ...participant, emails: [email], tickets });
+            }
+
+            // La campaña lo contabiliza como participante sin correo
+            if (!deliveries.length) {
+                users.push({
+                    ...participant,
+                    emails: [],
+                    tickets: rows.map((row) => row.number)
+                });
+            }
+
+        }
 
         //--------------------------------------------------
         // Iniciar campaña
@@ -169,6 +186,9 @@ exports.startCampaign = async (req, res) => {
             totalUsers: users.length,
 
             totalTickets: raffleNumbers.length,
+
+            // Bonus sin un correo verificado al que enviarlos
+            withheldTickets,
 
             event: {
 

@@ -1416,6 +1416,9 @@ async function assignAvailableTicketsToUser(
 exports.assignAvailableTicketsToUser =
   assignAvailableTicketsToUser;
 
+exports.RAFFLE_MAX_CAPACITY =
+  RAFFLE_MAX_CAPACITY;
+
 
 
 

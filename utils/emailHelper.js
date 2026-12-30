@@ -8,6 +8,18 @@ const transporter = nodemailer.createTransport({
   },
 });
 
+// Todo dato variable de un correo pasa por aquí: nombres, eventos y notas los
+// escriben usuarios
+const escapeHtml = (value) =>
+  String(value ?? "").replace(
+    /[&<>"']/g,
+    (char) => `&#${char.charCodeAt(0)};`
+  );
+
+// Solo enlaces web: evita javascript: y similares en href
+const safeUrl = (value) =>
+  /^https?:\/\//i.test(String(value ?? "")) ? escapeHtml(value) : "";
+
 const sendVerificationEmail = async (email, token) => {
   const verificationLink = `${process.env.FRONTEND_URL}/verify-email?token=${token}`;
   const mailOptions = {
@@ -31,8 +43,8 @@ const sendSubscriptionEmail = async (client, plan, subscription) => {
     to: client.email,
     subject: `Suscripción creada al plan: ${plan.name}`,
     html: `
-      <h2>¡Hola ${client.firstName} ${client.lastName}!</h2>
-      <p>Tu suscripción al plan <strong>${plan.name}</strong> ha sido creada exitosamente.</p>
+      <h2>¡Hola ${escapeHtml(client.firstName)} ${escapeHtml(client.lastName)}!</h2>
+      <p>Tu suscripción al plan <strong>${escapeHtml(plan.name)}</strong> ha sido creada exitosamente.</p>
       
        <p style="color:#d97706; font-weight:bold;">
         ⚠ Tu suscripción se encuentra en proceso de verificación.<br/>
@@ -41,9 +53,9 @@ const sendSubscriptionEmail = async (client, plan, subscription) => {
       
       <p><b>Fecha de inicio:</b> ${new Date(subscription.startAt).toLocaleDateString()}</p>
       <p><b>Fecha de fin:</b> ${new Date(subscription.endAt).toLocaleDateString()}</p>
-      ${subscription.receiptImageUrl
+      ${safeUrl(subscription.receiptImageUrl)
         ? `<p>Puedes revisar tu comprobante aquí:</p>
-             <a href="${subscription.receiptImageUrl}" target="_blank">Ver comprobante</a>`
+             <a href="${safeUrl(subscription.receiptImageUrl)}" target="_blank">Ver comprobante</a>`
         : ""
       }
       <hr />
@@ -62,9 +74,9 @@ const sendCancellationEmail = async (client, plan, subscription) => {
     to: client.email,
     subject: `Tu suscripción al plan ${plan.name} ha sido cancelada 😢`,
     html: `
-      <h2>Hola ${client.firstName} ${client.lastName},</h2>
+      <h2>Hola ${escapeHtml(client.firstName)} ${escapeHtml(client.lastName)},</h2>
       <p style="font-size: 16px;">
-        Lamentamos mucho informarte que tu suscripción al plan <strong>${plan.name}</strong> ha sido cancelada.
+        Lamentamos mucho informarte que tu suscripción al plan <strong>${escapeHtml(plan.name)}</strong> ha sido cancelada.
       </p>
 
       <p style="color:#ef4444; font-weight:bold;">
@@ -72,7 +84,7 @@ const sendCancellationEmail = async (client, plan, subscription) => {
       </p>
 
       ${subscription.notes
-        ? `<p><b>Motivo de la cancelación:</b><br/>${subscription.notes.replace(/\n/g, "<br/>")}</p>`
+        ? `<p><b>Motivo de la cancelación:</b><br/>${escapeHtml(subscription.notes).replace(/\n/g, "<br/>")}</p>`
         : ""
       }
 
@@ -180,7 +192,7 @@ const sendEntryQrEmail = async ({
               margin-bottom:16px;
               color:#00ff88;
             ">
-              Ticket ${ticket.number}
+              Ticket ${escapeHtml(ticket.number)}
             </div>
 
 
@@ -188,7 +200,7 @@ const sendEntryQrEmail = async ({
   text-align:center;
 ">
             <a
-              href="${ticket.pdfUrl}"
+              href="${safeUrl(ticket.pdfUrl)}"
               target="_blank"
               style="
                 display:inline-block;
@@ -289,7 +301,7 @@ const sendEntryQrEmail = async ({
               font-size:15px;
             ">
               Hola
-              <strong>${fullName}</strong>,
+              <strong>${escapeHtml(fullName)}</strong>,
               tu pago fue validado correctamente.
             </p>
 
@@ -299,7 +311,7 @@ const sendEntryQrEmail = async ({
               font-size:15px;
               margin-bottom:30px;
             ">
-              ${customMessage || ""}
+              ${escapeHtml(customMessage).replace(/\n/g, "<br/>")}
             </p>
 
             <!-- EVENT -->
@@ -318,7 +330,7 @@ const sendEntryQrEmail = async ({
                 margin-bottom:10px;
                 color:#ffffff;
               ">
-                ${eventName}
+                ${escapeHtml(eventName)}
               </div>
 
               <div style="
@@ -501,7 +513,7 @@ const sendRaffleTicketsEmail = async ({
                 0 0 10px rgba(0,255,136,.25);
             "
           >
-            ${ticket}
+            ${escapeHtml(ticket)}
           </span>
       `
       )
@@ -577,7 +589,7 @@ margin-bottom:40px;
 "
 >
 
-${eventName}
+${escapeHtml(eventName)}
 
 </div>
 
@@ -613,7 +625,7 @@ Participante
 
 <td>
 
-${fullName}
+${escapeHtml(fullName)}
 
 </td>
 
@@ -634,7 +646,7 @@ DNI
 
 <td>
 
-${dni}
+${escapeHtml(dni)}
 
 </td>
 
@@ -656,8 +668,8 @@ Correos registrados
 <td>
 
 ${Array.isArray(emails)
-        ? emails.join("<br>")
-        : emails}
+        ? emails.map(escapeHtml).join("<br>")
+        : escapeHtml(emails)}
 
 </td>
 
@@ -822,7 +834,7 @@ Este correo fue generado automáticamente por la plataforma
 
 Evento:
 
-<strong>${eventName}</strong>
+<strong>${escapeHtml(eventName)}</strong>
 
 </div>
 
@@ -871,16 +883,10 @@ Evento:
 };
 
 
-const escapeHtml = (value) =>
-  String(value ?? "").replace(
-    /[&<>"']/g,
-    (char) => `&#${char.charCodeAt(0)};`
-  );
-
 // Bonus de suscripción concedido después de validar la compra. A diferencia de
 // los demás, propaga el error: quien lo llama decide si reintentar.
 const sendSubscriptionBonusEmail = async ({
-  emails,
+  email,
   fullName,
   eventName,
   bonusTickets,
@@ -897,7 +903,7 @@ const sendSubscriptionBonusEmail = async ({
 
   await transporter.sendMail({
     from: `"JL • VozPasala" <${process.env.MAIL_USER}>`,
-    to: emails.join(","),
+    to: email,
     subject: `🎁 Recibiste ${bonusTickets} ticket(s) adicionales - ${String(
       eventName
     ).replace(/[\r\n]+/g, " ")}`,

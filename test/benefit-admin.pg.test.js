@@ -696,6 +696,8 @@ describe("administración de beneficios", { skip: !h.enabled && "requiere TEST_P
   describe("avisos por correo", () => {
     const sent = () => mock.method(emailHelper, "sendSubscriptionBonusEmail", async () => true);
     const ordinary = () => mock.method(emailHelper, "sendRaffleTicketsEmail", async () => true);
+    // Solo un correo verificado recibe avisos agrupados
+    beforeEach(() => client.update({ isVerified: true }));
     const due = async () => {
       await Notification.update({ runAt: new Date(0) }, { where: { status: "PENDING" } });
       return notifications.processDueNotifications();
@@ -711,7 +713,7 @@ describe("administración de beneficios", { skip: !h.enabled && "requiere TEST_P
       assert.equal(await due(), 1);
       assert.equal(email.mock.callCount(), 1);
       const [args] = email.mock.calls[0].arguments;
-      assert.deepEqual(args.emails, [client.email]);
+      assert.equal(args.email, client.email);
       assert.equal(args.eventName, event.name);
       assert.equal(args.bonusTickets, 8);
       assert.equal(args.tickets.length, 8);
@@ -729,7 +731,8 @@ describe("administración de beneficios", { skip: !h.enabled && "requiere TEST_P
       const email = sent();
       await reprocess({ clientId: client.id });
       await due();
-      assert.deepEqual(email.mock.calls[0].arguments[0].emails, [client.email]);
+      assert.equal(email.mock.callCount(), 1);
+      assert.equal(email.mock.calls[0].arguments[0].email, client.email);
     });
 
     test("la activación automática también avisa; la validación ordinaria no duplica", async () => {

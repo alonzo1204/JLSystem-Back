@@ -50,7 +50,7 @@ Son criterios de implementación, no reglas confirmadas. Cambiarlos requiere dec
 
 ## Propuestas pendientes (no confirmadas)
 
-- P-02: ¿Una compra cubierta por una suscripción **reemplazada** antes de vencer conserva el derecho? Hoy va a revisión.
+- P-02: ¿Una compra cubierta por una suscripción **reemplazada** antes de vencer conserva el derecho? Hoy va a revisión. Detalle en [MP06-A](../audit/MP06A_BACKEND_FINAL_HARDENING.md).
 - P-03 (resuelta por MP04): las compras hechas antes de aprobarse el pago se tratan como retroactivas en el evento actual.
 - P-04: Registrar fecha de validación de pago y motivo de baja para distinguir revocación de vencimiento.
-- P-05: ¿Qué ocurre con el uso, los números y el resto de compras al anular una compra con bonus?
+- P-05: ¿Qué ocurre con el uso, los números y el resto de compras al anular una compra con bonus? Propuesta en [MP06-A](../audit/MP06A_BACKEND_FINAL_HARDENING.md), sin implementar.

@@ -19,10 +19,30 @@ const {
   setQrOnly,
 } = require("../services/eventModality.service");
 
-const QR_ONLY_ERRORS = {
+const RaffleNumber = require("../models/RaffleNumber");
+
+// El modo decide cómo se numeran las compras: no cambia con números o bonus
+async function isRaffleModeLocked(event, transaction) {
+  if (event.ticketsGenerated) return true;
+
+  const where = { eventId: event.id };
+  return (
+    (await RaffleNumber.count({ where, transaction })) > 0 ||
+    (await User.count({
+      where: { ...where, isSubscriptionBonus: true },
+      transaction,
+    })) > 0
+  );
+}
+
+const EDIT_ERRORS = {
   EVENT_HAS_RAFFLE_NUMBERS: [
     409,
     "El evento ya tiene números de sorteo asignados y no puede ser exclusivamente QR.",
+  ],
+  RAFFLE_MODE_LOCKED: [
+    409,
+    "No se puede cambiar el modo del sorteo: el evento ya tiene números o bonus.",
   ],
   SCHEMA_NOT_READY: [
     503,
@@ -319,7 +339,7 @@ exports.create = async (req, res) => {
         await transaction.rollback();
 
         const [status, error] =
-          QR_ONLY_ERRORS[reason];
+          EDIT_ERRORS[reason];
 
         return res
           .status(status)
@@ -560,24 +580,45 @@ exports.update = async (req, res) => {
       autoEnrollAnchor: event.autoEnrollAnchor,
     };
 
-    // La modalidad se cambia primero: si se rechaza, no se edita nada
-    if (typeof req.body.qrOnly === "boolean") {
-      const reason = await sequelize.transaction((transaction) =>
-        setQrOnly({
+    // Los controla la generación de números. Un panel desactualizado que los
+    // reenviara dejaría el pool desincronizado y bloquearía las validaciones.
+    const {
+      id: ignoredId,
+      ticketsGenerated,
+      raffleCurrentCapacity,
+      ...values
+    } = req.body;
+
+    // Todo o nada: si algo se rechaza, no se edita nada
+    const reason = await sequelize.transaction(async (transaction) => {
+      await event.reload({ transaction, lock: transaction.LOCK.UPDATE });
+
+      if (
+        values.raffleMode !== undefined &&
+        values.raffleMode !== event.raffleMode &&
+        (await isRaffleModeLocked(event, transaction))
+      ) {
+        return "RAFFLE_MODE_LOCKED";
+      }
+
+      if (typeof values.qrOnly === "boolean") {
+        const rejected = await setQrOnly({
           eventId: id,
-          qrOnly: req.body.qrOnly,
+          qrOnly: values.qrOnly,
           adminId: req.user?.id,
           transaction,
-        })
-      );
-
-      if (reason) {
-        const [status, error] = QR_ONLY_ERRORS[reason];
-        return res.status(status).json({ error, code: reason });
+        });
+        if (rejected) return rejected;
       }
-    }
 
-    await event.update(req.body);
+      await event.update(values, { transaction });
+      return null;
+    });
+
+    if (reason) {
+      const [status, error] = EDIT_ERRORS[reason];
+      return res.status(status).json({ error, code: reason });
+    }
 
     // Regla: si el evento admite suscriptores, auto-enrolamos.
     // (Con tu índice único (eventId,dni) + ignoreDuplicates no duplicará.)
