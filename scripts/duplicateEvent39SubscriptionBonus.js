@@ -3227,6 +3227,14 @@ function askConfirmation(
 async function execute(
     audit
 ) {
+    // Este script crea bonus con reglas propias, fuera del motor central
+    // (services/subscriptionDuplication.service.js). Queda solo el análisis.
+    if (process.env.ALLOW_HISTORICAL_BONUS_SCRIPT !== "true") {
+        throw new Error(
+            "Ejecución bloqueada: requiere autorización del propietario (ALLOW_HISTORICAL_BONUS_SCRIPT=true)."
+        );
+    }
+
     console.log("");
     console.log(
         "============================================================"

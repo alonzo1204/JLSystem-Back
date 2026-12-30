@@ -26,7 +26,24 @@ const REVIEW_REASONS = new Set([
   "SUBSCRIPTION_OWNER_MISMATCH",
   "DUPLICATION_COUNTER_MISMATCH",
   "PURCHASE_EVENT_CHANGED",
+  "LEGACY_NUMBERS_ALREADY_GENERATED",
+  "UNRECORDED_BONUS_USAGE",
+  "EXISTING_BONUS_MISMATCH",
+  "SUBSCRIPTION_MISMATCH",
 ]);
+
+// Usos (eventos) que concede cada intervalo de plan
+const LIMIT_BY_INTERVAL = Object.freeze({
+  month: 1,
+  quarter: 3,
+  semester: 6,
+  year: 12,
+});
+
+function getDuplicationLimitByPlan(plan) {
+  const interval = String(plan?.interval || "").trim().toLowerCase();
+  return LIMIT_BY_INTERVAL[interval] || 0;
+}
 
 function toTime(value) {
   return value ? new Date(value).getTime() : NaN;
@@ -67,11 +84,13 @@ function checkPurchaseEvidence(purchase, subscription) {
 
   if (!(startAt <= purchasedAt && purchasedAt < endAt)) return inconsistent;
 
+  // Sin ambas marcas de la compra la evidencia está incompleta
   for (const value of [purchase.subscriptionCheckedAt, purchase.createdAt]) {
-    if (
-      value &&
-      Math.abs(toTime(value) - purchasedAt) > PURCHASE_TIME_TOLERANCE_MS
-    ) {
+    const time = toTime(value);
+
+    if (Number.isNaN(time)) return missing;
+
+    if (Math.abs(time - purchasedAt) > PURCHASE_TIME_TOLERANCE_MS) {
       return inconsistent;
     }
   }
@@ -178,6 +197,7 @@ module.exports = {
   BENEFIT_STATUSES,
   evaluateBenefitEligibility,
   getEventBlockReason,
+  getDuplicationLimitByPlan,
   businessDate,
   requiresReview,
 };

@@ -2694,6 +2694,58 @@ exports.generateRaffleNumbers =
 
       try {
 
+        // Bloquear el evento serializa la generación con las validaciones
+        // de compra, que también lo bloquean antes de crear un bonus
+        const lockedEvent =
+          await Event.findByPk(
+            eventId,
+            {
+              attributes: [
+                "id",
+                "ticketsGenerated",
+              ],
+              transaction,
+              lock:
+                transaction.LOCK.UPDATE,
+            }
+          );
+
+
+        const currentCupos =
+          Number(
+            await User.sum(
+              "ticketsBought",
+              {
+                where: {
+                  eventId,
+                  status:
+                    true,
+                  ticketsBought: {
+                    [Op.gt]:
+                      0,
+                  },
+                },
+                transaction,
+              }
+            )
+          );
+
+
+        if (
+          lockedEvent.ticketsGenerated ||
+          currentCupos !== totalCupos
+        ) {
+
+          await transaction.rollback();
+
+
+          return res.status(409).json({
+            error:
+              "Las compras del evento cambiaron durante la generación. Vuelve a intentarlo.",
+          });
+        }
+
+
         await RaffleNumber.bulkCreate(
           raffleNumbers,
           {

@@ -6,6 +6,7 @@ const Client = require("../models/client");
 const Subscription = require("../models/subscription");
 
 const { addInterval } = require("../utils/subscriptionDate");
+const { getDuplicationLimitByPlan } = require("../utils/subscriptionEligibility");
 const { cancelOverlappingActives } = require("../utils/subscriptions");
 
 const {
@@ -134,41 +135,6 @@ async function updateOwnReceipt(req, res, subscriptionId) {
     },
   });
 }
-
-// ======================================================
-// HELPER:
-// LÍMITE DE DUPLICACIONES SEGÚN PLAN
-// ======================================================
-
-function getDuplicationLimitByPlan(plan) {
-
-  const interval =
-    String(
-      plan?.interval || ""
-    )
-      .trim()
-      .toLowerCase();
-
-
-  switch (interval) {
-
-    case "month":
-      return 1;
-
-    case "quarter":
-      return 3;
-
-    case "semester":
-      return 6;
-
-    case "year":
-      return 12;
-
-    default:
-      return 0;
-  }
-}
-
 
 /**
  * Crear suscripción:
@@ -2727,6 +2693,13 @@ exports.update = async (req, res) => {
       sub.plan;
 
 
+    // El panel reenvía el plan actual en cada edición
+    const previousPlanId =
+      Number(
+        sub.planId
+      );
+
+
     // ==================================================
     // 3. CAMBIO DE PLAN
     // ==================================================
@@ -2808,8 +2781,15 @@ exports.update = async (req, res) => {
       }
 
 
-      sub.duplicationLimit =
-        newDuplicationLimit;
+      // Solo un cambio real de plan repone el límite
+      if (
+        Number(resolvedPlan.id) !==
+        previousPlanId
+      ) {
+
+        sub.duplicationLimit =
+          newDuplicationLimit;
+      }
 
 
       /*
@@ -2978,11 +2958,11 @@ exports.update = async (req, res) => {
         );
 
 
+      // Un límite mayor es una compensación administrativa: se conserva
       if (
-        expectedLimit > 0 &&
         Number(
           sub.duplicationLimit || 0
-        ) !== expectedLimit
+        ) < expectedLimit
       ) {
 
         sub.duplicationLimit =
@@ -3810,8 +3790,14 @@ exports.validatePayment = async (
      * que haya sido creada con limit incorrecto.
      */
 
+    // Se corrige un límite menor; uno mayor es una compensación
     sub.duplicationLimit =
-      expectedDuplicationLimit;
+      Math.max(
+        Number(
+          sub.duplicationLimit || 0
+        ),
+        expectedDuplicationLimit
+      );
 
 
     sub.duplicationUsed =
