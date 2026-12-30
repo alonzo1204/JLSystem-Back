@@ -30,6 +30,11 @@ const REVIEW_REASONS = new Set([
   "UNRECORDED_BONUS_USAGE",
   "EXISTING_BONUS_MISMATCH",
   "SUBSCRIPTION_MISMATCH",
+  "DUPLICATE_EVENT_USAGE",
+  "REVERTED_USAGE_WITH_BONUS",
+  "LOGGED_BONUS_MISSING",
+  "AMBIGUOUS_SUBSCRIPTION",
+  "RETROACTIVE_SUBSCRIPTION_EXPIRED",
 ]);
 
 // Usos (eventos) que concede cada intervalo de plan
@@ -158,6 +163,39 @@ function evaluateBenefitEligibility({ purchase, subscription, now = new Date() }
   return { reason: null, context: "HISTORICAL" };
 }
 
+/**
+ * Elegibilidad retroactiva: la compra es anterior a la suscripción, así que
+ * no hay evidencia que exigirle. Se exige que la suscripción esté pagada y
+ * efectiva AHORA. El evento seleccionado y el titular se comprueban aparte.
+ */
+function evaluateRetroactiveEligibility({ subscription, now = new Date() }) {
+  const block = (reason) => ({ reason, context: null });
+
+  if (!subscription) return block("SUBSCRIPTION_NOT_FOUND");
+  if (subscription.paymentValidated !== true) {
+    return block("SUBSCRIPTION_NOT_PAID");
+  }
+  if (String(subscription.notes || "").includes(DEACTIVATION_MARK)) {
+    return block("SUBSCRIPTION_DEACTIVATED");
+  }
+  if (!BENEFIT_STATUSES.includes(subscription.status)) {
+    return block("SUBSCRIPTION_STATUS_NOT_ELIGIBLE");
+  }
+
+  const startAt = toTime(subscription.startAt);
+  const endAt = toTime(subscription.endAt);
+
+  if (Number.isNaN(startAt) || Number.isNaN(endAt)) {
+    return block("SUBSCRIPTION_INVALID_DATES");
+  }
+  if (startAt > new Date(now).getTime()) {
+    return block("SUBSCRIPTION_NOT_IN_PERIOD");
+  }
+  if (!isEligible(subscription, now)) return block("SUBSCRIPTION_EXPIRED");
+
+  return { reason: null, context: "RETROACTIVE" };
+}
+
 // Fecha AAAA-MM-DD en la zona horaria del negocio
 function businessDate(now = new Date()) {
   return new Intl.DateTimeFormat("en-CA", {
@@ -196,6 +234,7 @@ function requiresReview(reason) {
 module.exports = {
   BENEFIT_STATUSES,
   evaluateBenefitEligibility,
+  evaluateRetroactiveEligibility,
   getEventBlockReason,
   getDuplicationLimitByPlan,
   businessDate,

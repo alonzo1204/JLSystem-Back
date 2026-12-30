@@ -78,6 +78,8 @@ app.listen(PORT, async () => {
     await sequelize.sync();
     console.log("✅ Base principal sincronizada");
 
+    require("./services/subscriptionBenefitQueue.service").startWorker();
+
     await notificationSequelize.sync();
     console.log("✅ Base de notificaciones sincronizada");
 

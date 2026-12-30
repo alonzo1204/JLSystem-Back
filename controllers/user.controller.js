@@ -17,6 +17,7 @@ const {
   SOURCES,
   applySubscriptionBenefit,
   assignTicketsIfNecessary,
+  lockClientByDni,
 } = require("../services/subscriptionDuplication.service");
 
 // ======================================================
@@ -1090,6 +1091,36 @@ exports.update =
 
 
       // ==================================================
+      // 0.1 BLOQUEAR AL CLIENTE TITULAR
+      // ==================================================
+      //
+      // Va antes que cualquier otro bloqueo. Serializa esta
+      // validación con la activación de su suscripción.
+      //
+      // ==================================================
+
+      const preview =
+        await User.findByPk(
+          userId,
+          {
+            attributes: [
+              "id",
+              "dni",
+            ],
+
+            transaction,
+          }
+        );
+
+
+      await lockClientByDni(
+        req.body.dni ??
+        preview?.dni,
+        transaction
+      );
+
+
+      // ==================================================
       // 1. OBTENER Y BLOQUEAR USER
       // ==================================================
 
@@ -1116,6 +1147,16 @@ exports.update =
             msg:
               "Not found",
           });
+      }
+
+
+      if (
+        user.dni !== preview?.dni
+      ) {
+
+        throw new Error(
+          "La compra cambió de titular durante la operación. Vuelve a intentarlo."
+        );
       }
 
 
@@ -1637,9 +1678,18 @@ exports.update =
             false,
 
 
+          // Suscripción otorgante; en una compra anterior a la
+          // suscripción difiere de la que tenía al comprar
           subscriptionId:
+            benefit?.subscriptionId ??
             user
-              .subscriptionIdAtPurchase ||
+              .subscriptionIdAtPurchase ??
+            null,
+
+
+          // ORDINARY, HISTORICAL, RETROACTIVE o RECOGNIZED
+          eligibility:
+            benefit?.eligibility ??
             null,
 
 

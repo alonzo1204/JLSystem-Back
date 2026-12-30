@@ -6,9 +6,9 @@ require("dotenv").config();
 const { Op } = require("sequelize");
 
 const Subscription = require("../models/subscription");
-const User = require("../models/user");
 const {
   inspectSubscriptionUsage,
+  loadSubscriptionBonuses,
 } = require("../services/subscriptionDuplication.service");
 
 async function main() {
@@ -28,16 +28,15 @@ async function main() {
       const rows = [];
 
       for (const subscription of subscriptions) {
-        const bonuses = await User.findAll({
-          where: {
-            isSubscriptionBonus: true,
-            subscriptionIdAtPurchase: subscription.id,
-          },
-          attributes: ["id", "eventId"],
-          transaction,
-        });
-
-        const usage = inspectSubscriptionUsage(subscription, bonuses);
+        const { bonuses, missingBonusIds } = await loadSubscriptionBonuses(
+          subscription,
+          transaction
+        );
+        const usage = inspectSubscriptionUsage(
+          subscription,
+          bonuses,
+          missingBonusIds
+        );
         if (!usage.reasons.length) continue;
 
         rows.push({
@@ -47,6 +46,8 @@ async function main() {
           duplicationUsed: usage.storedUsed,
           loggedEventIds: usage.activeUsages.map((e) => Number(e.eventId)),
           unrecordedEventIds: usage.unrecordedEventIds,
+          revertedWithBonusEventIds: usage.revertedWithBonusEventIds,
+          missingBonusIds,
         });
       }
 

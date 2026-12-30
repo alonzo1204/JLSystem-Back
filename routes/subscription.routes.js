@@ -3,6 +3,12 @@ const router = express.Router();
 const subCtrl = require("../controllers/subscription.controller");
 const { verifyAdmin, verifyClientOrAdmin } = require("../middleware/auth");
 
+// Evento actual que admite retroactividad (solo admin). Antes de "/:id".
+const retroactiveEvent = require("../controllers/retroactiveEvent.controller");
+router.get("/retroactive-event",    verifyAdmin, retroactiveEvent.get);
+router.put("/retroactive-event",    verifyAdmin, retroactiveEvent.set);   // { eventId }
+router.delete("/retroactive-event", verifyAdmin, retroactiveEvent.clear);
+
 // Crear suscripción (cliente o admin)
 router.post("/", verifyClientOrAdmin, subCtrl.create);
 

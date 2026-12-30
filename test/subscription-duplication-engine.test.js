@@ -61,6 +61,8 @@ function bonusRow(id, sourceId, eventId) {
   const row = h.record({
     id,
     eventId,
+    dni: OWNER.dni,
+    status: true,
     ticketsBought: 10,
     isSubscriptionBonus: true,
     subscriptionIdAtPurchase: sub.id,
@@ -117,6 +119,7 @@ beforeEach(() => {
   mock.method(RaffleNumber, "findAll", async () => []);
   mock.method(Subscription, "findByPk", async () => sub);
   mock.method(Client, "findByPk", async () => OWNER);
+  mock.method(Client, "findOne", async () => OWNER);
   mock.method(h.raffleController, "assignAvailableTicketsToUser", async (user, quantity) => {
     if (fail.assign === user.isSubscriptionBonus) throw new Error("fallo al asignar tickets");
     assignments.push({ userId: user.id, quantity });
@@ -379,7 +382,7 @@ describe("compensaciones administrativas", () => {
   });
 
   test("un cambio real de plan aplica el límite nuevo", async () => {
-    sub.duplicationLimit = 4;
+    sub.duplicationLimit = 1;
     const { Plan } = h.models;
     mock.method(Plan, "findOne", async () => ({ ...h.plan, id: 2, interval: "year" }));
     const res = await api.call("PUT", "/api/subscriptions/5", "admin", { planId: 2 });

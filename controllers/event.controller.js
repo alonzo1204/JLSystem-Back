@@ -14,6 +14,22 @@ const {
   autoEnrollSubscribersForEvent,
 } = require("../services/autoEnroll.service");
 
+const {
+  isQrOnly,
+  setQrOnly,
+} = require("../services/eventModality.service");
+
+const QR_ONLY_ERRORS = {
+  EVENT_HAS_RAFFLE_NUMBERS: [
+    409,
+    "El evento ya tiene números de sorteo asignados y no puede ser exclusivamente QR.",
+  ],
+  SCHEMA_NOT_READY: [
+    503,
+    "La modalidad exclusivamente QR aún no está disponible.",
+  ],
+};
+
 function shouldAutoEnroll(event) {
   return [
     "subs_only",
@@ -277,6 +293,42 @@ exports.create = async (req, res) => {
 
 
     // ==================================================
+    // 3.1 MODALIDAD EXCLUSIVAMENTE QR
+    // ==================================================
+
+    const qrOnly =
+      req.body.qrOnly === true;
+
+
+    if (qrOnly) {
+
+      const reason =
+        await setQrOnly({
+          eventId:
+            created.id,
+          qrOnly:
+            true,
+          adminId:
+            req.user?.id,
+          transaction,
+        });
+
+
+      if (reason) {
+
+        await transaction.rollback();
+
+        const [status, error] =
+          QR_ONLY_ERRORS[reason];
+
+        return res
+          .status(status)
+          .json({ error, code: reason });
+      }
+    }
+
+
+    // ==================================================
     // 4. GENERAR PRIMER BLOQUE
     // ==================================================
 
@@ -285,6 +337,7 @@ exports.create = async (req, res) => {
 
 
     if (
+      !qrOnly &&
       raffleMode ===
       "INCREMENTAL_POOL"
     ) {
@@ -373,7 +426,11 @@ exports.create = async (req, res) => {
       .json({
 
         message:
-          raffleMode ===
+          qrOnly
+
+            ? "Evento exclusivamente QR creado sin números de sorteo."
+
+            : raffleMode ===
             "INCREMENTAL_POOL"
 
             ? "Evento creado y primer bloque de tickets generado correctamente."
@@ -383,6 +440,9 @@ exports.create = async (req, res) => {
 
         event:
           finalEvent,
+
+
+        qrOnly,
 
 
         initialBlock:
@@ -479,7 +539,10 @@ exports.findAll = async (_, res) => {
 exports.findOne = async (req, res) => {
   const event = await Event.findByPk(req.params.id);
   if (!event) return res.status(404).json({ msg: "Not found" });
-  return res.json(event);
+  return res.json({
+    ...event.toJSON(),
+    qrOnly: await isQrOnly(event.id),
+  });
 };
 
 exports.update = async (req, res) => {
@@ -496,6 +559,23 @@ exports.update = async (req, res) => {
       ticketsPerSlot: event.ticketsPerSlot,
       autoEnrollAnchor: event.autoEnrollAnchor,
     };
+
+    // La modalidad se cambia primero: si se rechaza, no se edita nada
+    if (typeof req.body.qrOnly === "boolean") {
+      const reason = await sequelize.transaction((transaction) =>
+        setQrOnly({
+          eventId: id,
+          qrOnly: req.body.qrOnly,
+          adminId: req.user?.id,
+          transaction,
+        })
+      );
+
+      if (reason) {
+        const [status, error] = QR_ONLY_ERRORS[reason];
+        return res.status(status).json({ error, code: reason });
+      }
+    }
 
     await event.update(req.body);
 

@@ -89,6 +89,7 @@ beforeEach(() => {
     return sub;
   });
   mock.method(Client, "findByPk", async () => OWNER);
+  mock.method(Client, "findOne", async () => OWNER);
   mock.method(h.raffleController, "assignAvailableTicketsToUser", async (user, quantity) => {
     assignments.push({ userId: user.id, quantity });
     return { assignmentId: `a-${user.id}`, tickets: [`A${user.id}`] };

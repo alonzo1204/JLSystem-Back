@@ -8,6 +8,10 @@ const Subscription = require("../models/subscription");
 const { addInterval } = require("../utils/subscriptionDate");
 const { getDuplicationLimitByPlan } = require("../utils/subscriptionEligibility");
 const { cancelOverlappingActives } = require("../utils/subscriptions");
+const {
+  activationState,
+  onSubscriptionSaved,
+} = require("../services/subscriptionBenefitQueue.service");
 
 const {
   activateFromValidation,
@@ -2693,6 +2697,24 @@ exports.update = async (req, res) => {
       sub.plan;
 
 
+    const beforeUpdate =
+      activationState(
+        sub
+      );
+
+
+    const previousDuplicationLimit =
+      Number(
+        sub.duplicationLimit || 0
+      );
+
+
+    const previousPlanLimit =
+      getDuplicationLimitByPlan(
+        sub.plan
+      );
+
+
     // El panel reenvía el plan actual en cada edición
     const previousPlanId =
       Number(
@@ -2787,8 +2809,53 @@ exports.update = async (req, res) => {
         previousPlanId
       ) {
 
+        // Un límite mayor que el del plan anterior es una compensación:
+        // no se elimina ni se traslada sin una decisión explícita
+        const hasCompensation =
+          previousPlanLimit > 0 &&
+          previousDuplicationLimit > previousPlanLimit;
+
+        const confirmedLimit =
+          req.body.confirmedDuplicationLimit;
+
+
+        if (
+          hasCompensation &&
+          !(
+            Number.isInteger(confirmedLimit) &&
+            confirmedLimit >= newDuplicationLimit &&
+            confirmedLimit <= 12
+          )
+        ) {
+
+          return res
+            .status(409)
+            .json({
+
+              message:
+                "La suscripción tiene usos compensados. Indica confirmedDuplicationLimit con el límite total que debe quedar en el nuevo plan.",
+
+              code:
+                "DUPLICATION_COMPENSATION_DECISION_REQUIRED",
+
+              currentLimit:
+                previousDuplicationLimit,
+
+              previousPlanLimit,
+
+              newPlanLimit:
+                newDuplicationLimit,
+
+              maxLimit:
+                12,
+            });
+        }
+
+
         sub.duplicationLimit =
-          newDuplicationLimit;
+          hasCompensation
+            ? confirmedLimit
+            : newDuplicationLimit;
       }
 
 
@@ -3292,8 +3359,39 @@ exports.update = async (req, res) => {
     // ==================================================
     // 14. GUARDAR
     // ==================================================
+    //
+    // Mismo primer bloqueo que la validación de compras: una
+    // activación y una validación del cliente no se cruzan.
+    //
+    // ==================================================
 
-    await sub.save();
+    await Subscription.sequelize.transaction(
+      async (transaction) => {
+
+        await Client.findByPk(
+          sub.clientId,
+          {
+            transaction,
+            lock:
+              transaction.LOCK.UPDATE,
+          }
+        );
+
+
+        await sub.save({
+          transaction,
+        });
+
+
+        await onSubscriptionSaved({
+          before:
+            beforeUpdate,
+          subscription:
+            sub,
+          transaction,
+        });
+      }
+    );
 
 
     // ==================================================
@@ -4237,6 +4335,12 @@ exports.validatePayment = async (
     // 16. ACTIVAR
     // ==================================================
 
+    const beforeActivation =
+      activationState(
+        sub
+      );
+
+
     activateFromValidation(
       sub
     );
@@ -4333,6 +4437,16 @@ exports.validatePayment = async (
             "SUBSCRIPTION_OVERLAP_DETECTED",
         });
     }
+
+
+    // La evaluación retroactiva queda guardada con la activación
+    await onSubscriptionSaved({
+      before:
+        beforeActivation,
+      subscription:
+        sub,
+      transaction,
+    });
 
 
     // ==================================================

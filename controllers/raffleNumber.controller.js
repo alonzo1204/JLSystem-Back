@@ -1,6 +1,7 @@
 const User = require("../models/user");
 const RaffleNumber = require("../models/RaffleNumber");
 const Event = require("../models/event");
+const { isQrOnly } = require("../services/eventModality.service");
 
 const { Op } = require("sequelize");
 const ExcelJS = require("exceljs");
@@ -352,6 +353,18 @@ async function generateRaffleBlockForEvent(
     if (!event) {
       throw new Error(
         "Evento no encontrado."
+      );
+    }
+
+
+    if (
+      await isQrOnly(
+        event.id,
+        transaction
+      )
+    ) {
+      throw new Error(
+        "El evento es exclusivamente QR y no genera números de sorteo."
       );
     }
 
@@ -969,6 +982,33 @@ async function assignAvailableTicketsToUser(
       throw new Error(
         "Evento no encontrado durante la asignación."
       );
+    }
+
+    if (
+      await isQrOnly(
+        event.id,
+        transaction
+      )
+    ) {
+      if (
+        ownsTransaction
+      ) {
+        await transaction.commit();
+      }
+
+      return {
+        skipped:
+          true,
+
+        reason:
+          "QR_ONLY_EVENT",
+
+        assignedCount:
+          0,
+
+        tickets:
+          [],
+      };
     }
 
     // ==================================================
@@ -2313,6 +2353,20 @@ exports.generateRaffleNumbers =
         return res.status(404).json({
           error:
             "Evento no encontrado",
+        });
+      }
+
+
+      if (
+        await isQrOnly(
+          event.id
+        )
+      ) {
+
+        return res.status(400).json({
+
+          error:
+            "El evento es exclusivamente QR y no genera números de sorteo.",
         });
       }
 
