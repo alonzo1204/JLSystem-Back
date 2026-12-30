@@ -2,7 +2,8 @@
 
 - **Commit base:** `61ffa18b8107e0f848da52b22ad426cc96ec0c03` (HEAD verificado; los hallazgos seguían presentes)
 - **Fecha:** 2026-12-30
-- **Estado:** cambios en el árbol de trabajo, sin commit
+- **Estado:** publicado en `main` como `4057d04a20d23bc0ae8aa98d1f83f1af431acdc8` y desplegado
+- **Actualización:** la regla de elegibilidad del §5 y los casos del §9 se revisaron en [MP02.1](MP02_1_SECURITY_AND_HISTORICAL_ELIGIBILITY.md) (RN16). Lo que sigue describe MP02 tal como se publicó.
 - **Referencia:** [MP01](SUBSCRIPTION_DUPLICATION_AUDIT.md)
 
 ## 1. Antes de desplegar
@@ -66,6 +67,8 @@ No se tocó: `raffleNumber.controller.js`, la asignación de números, `register
 La identidad sale del JWT (`req.user.id` y `req.user.role`). El `clientId` del cuerpo o de la URL solo se acepta si coincide, o si quien llama es administrador. En `PUT`, un campo no permitido rechaza la petición entera con 403 `FIELDS_NOT_ALLOWED`. En `create`, `renew` y `cancel` los campos extra se ignoran, como antes.
 
 ## 5. Reglas de elegibilidad
+
+> **Sustituidas por MP02.1.** La regla 3 negaba el beneficio tras un vencimiento natural, contra RN16.
 
 Se concede un **nuevo** bonus solo si, al validar la compra, se cumple todo:
 

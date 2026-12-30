@@ -1,5 +1,7 @@
 const express = require("express");
 require("dotenv").config();
+// Antes de cargar nada más: sin un JWT_SECRET válido no se arranca
+require("./config/jwt").assertJwtConfig();
 const cors = require("cors");
 const sequelize = require("./db/connection");
 const notificationSequelize = require("./db/notificationConnection");

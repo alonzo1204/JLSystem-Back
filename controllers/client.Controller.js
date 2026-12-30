@@ -1,6 +1,7 @@
 // controllers/client.controller.js
 const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
+const { getJwtSecret } = require("../config/jwt");
 const { Op } = require("sequelize");
 const crypto = require("crypto");
 
@@ -128,7 +129,7 @@ exports.loginClient = async (req, res) => {
 
     const token = jwt.sign(
       { id: client.id, email: client.email, role: "client" },
-      process.env.JWT_SECRET,
+      getJwtSecret(),
       { expiresIn: "30d" }
     );
 

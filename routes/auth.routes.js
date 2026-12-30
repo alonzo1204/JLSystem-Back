@@ -1,5 +1,6 @@
 const router = require("express").Router();
 const jwt = require("jsonwebtoken");
+const { getJwtSecret } = require("../config/jwt");
 const bcrypt = require("bcrypt");
 const Admin = require("../models/admin");
 
@@ -14,7 +15,7 @@ router.post("/login", async (req, res) => {
 
     const token = jwt.sign(
       { id: admin.id, role: admin.role, name: admin.name },
-      process.env.JWT_SECRET,
+      getJwtSecret(),
       {
         expiresIn: "24h",
       }

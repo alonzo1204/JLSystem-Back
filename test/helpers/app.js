@@ -6,7 +6,8 @@ Object.assign(process.env, {
   DB_PASSWORD: "test_isolated",
   DB_HOST: "127.0.0.1",
   DB_PORT: "1",
-  JWT_SECRET: "test-only-secret",
+  // Secreto exclusivo de pruebas, nuevo en cada ejecución
+  JWT_SECRET: require("node:crypto").randomBytes(32).toString("hex"),
 });
 
 const path = require("path");

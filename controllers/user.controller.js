@@ -17,8 +17,9 @@ const ENABLE_SUBSCRIPTION_BONUS = true;
 
 const {
   BENEFIT_STATUSES,
-  getBenefitBlockReason,
-  getSnapshotBlockReason,
+  evaluateBenefitEligibility,
+  getEventBlockReason,
+  requiresReview,
 } = require("../utils/subscriptionEligibility");
 
 // ======================================================
@@ -293,9 +294,10 @@ exports.create = async (req, res) => {
     // 5.1 MODO DE BENEFICIO DE SUSCRIPCIÓN
     // ==================================================
 
+    // Solo un administrador elige el modo; el público siempre es AUTO
     const rawSubscriptionBenefitMode =
       String(
-        req.body.subscriptionBenefitMode ||
+        (req.user?.role === "admin" && req.body.subscriptionBenefitMode) ||
         "AUTO"
       )
         .trim()
@@ -732,6 +734,9 @@ exports.create = async (req, res) => {
     //
     // ==================================================
 
+    // El id lo asigna la base de datos
+    const { id: ignoredId, ...publicFields } = req.body;
+
     const user =
       await User.create({
 
@@ -739,7 +744,7 @@ exports.create = async (req, res) => {
         // DATOS RECIBIDOS
         // ==============================================
 
-        ...req.body,
+        ...publicFields,
 
 
         // ==============================================
@@ -1074,8 +1079,7 @@ async function validateSubscriptionDuplicationBenefit({
   subscriptionId,
   eventId,
   sourceUserId,
-  sourceDni,
-  purchaseSnapshot,
+  purchase,
   transaction,
 }) {
   const normalizedSubscriptionId =
@@ -1137,12 +1141,11 @@ async function validateSubscriptionDuplicationBenefit({
   }
 
   /* ======================================================
-     ELEGIBILIDAD: PAGADA, VIGENTE Y DEL MISMO CLIENTE
+     ELEGIBILIDAD: ACTUAL O HISTÓRICA, Y MISMO TITULAR
   ====================================================== */
 
-  let blockReason =
-    getSnapshotBlockReason(purchaseSnapshot) ||
-    getBenefitBlockReason(subscription);
+  let { reason: blockReason } =
+    evaluateBenefitEligibility({ purchase, subscription });
 
   if (!blockReason) {
     const owner =
@@ -1153,7 +1156,7 @@ async function validateSubscriptionDuplicationBenefit({
 
     if (
       !owner ||
-      String(owner.dni).trim() !== String(sourceDni || "").trim()
+      String(owner.dni).trim() !== String(purchase.dni || "").trim()
     ) {
       blockReason = "SUBSCRIPTION_OWNER_MISMATCH";
     }
@@ -1226,6 +1229,14 @@ async function validateSubscriptionDuplicationBenefit({
    */
   const duplicationUsed =
     activeUsages.length;
+
+  // No se concede ni se sobrescribe el contador si no cuadra con el historial
+  if (Number(subscription.duplicationUsed || 0) !== duplicationUsed) {
+    return {
+      eligible: false,
+      reason: "DUPLICATION_COUNTER_MISMATCH",
+    };
+  }
 
   /* ======================================================
      BUSCAR USO DEL MISMO EVENTO
@@ -2287,6 +2298,9 @@ exports.update =
 
               "raffleMode",
               "raffleStatus",
+              "status",
+              "endDate",
+              "ticketsGenerated",
 
               "raffleCurrentCapacity",
 
@@ -2586,25 +2600,38 @@ exports.update =
           // 8.1 VALIDAR COMODÍN DISPONIBLE
           // ==============================================
 
+          // Un evento cerrado o distinto no admite bonus; la compra
+          // original se valida igualmente.
+          const eventBlockReason =
+            Number(user.eventId) !== Number(event.id)
+              ? "PURCHASE_EVENT_CHANGED"
+              : getEventBlockReason(event);
+
           subscriptionDuplicationValidation =
-            await validateSubscriptionDuplicationBenefit({
-              subscriptionId:
-                user.subscriptionIdAtPurchase,
+            eventBlockReason
+              ? { eligible: false, reason: eventBlockReason }
+              : await validateSubscriptionDuplicationBenefit({
+                subscriptionId:
+                  user.subscriptionIdAtPurchase,
 
-              eventId:
-                user.eventId,
+                eventId:
+                  user.eventId,
 
-              sourceUserId:
-                user.id,
+                sourceUserId:
+                  user.id,
 
-              sourceDni:
-                user.dni,
+                purchase:
+                  user,
 
-              purchaseSnapshot:
-                user.subscriptionSnapshot,
+                transaction,
+              });
 
-              transaction,
-            });
+          if (subscriptionDuplicationValidation.eligible !== true) {
+            console.warn(
+              `[BONUS] Compra #${user.id} sin bonus: ` +
+              subscriptionDuplicationValidation.reason
+            );
+          }
 
           // ==============================================
           // 8.2 SOLO CONTINUAR SI ESTÁ APTO
@@ -3092,6 +3119,12 @@ exports.update =
             subscriptionDuplicationValidation?.eligible === false
               ? subscriptionDuplicationValidation.reason
               : null,
+
+
+          // true: un administrador debe revisar el caso
+          requiresReview:
+            subscriptionDuplicationValidation?.eligible === false &&
+            requiresReview(subscriptionDuplicationValidation.reason),
 
 
           subscriptionId:

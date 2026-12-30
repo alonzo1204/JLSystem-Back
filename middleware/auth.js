@@ -1,5 +1,5 @@
 const jwt = require("jsonwebtoken");
-const SECRET = process.env.JWT_SECRET || "dev_secret_change_me";
+const { getJwtSecret } = require("../config/jwt");
 
 /* --- helpers --- */
 const getToken = (req) => (req.headers.authorization || "").split(" ")[1];
@@ -10,12 +10,27 @@ const verifyToken = (req, res, next) => {
   if (!token) return res.status(401).json({ message: "Token requerido" });
 
   try {
-    const payload = jwt.verify(token, SECRET); // { id, role, ... }
+    const payload = jwt.verify(token, getJwtSecret()); // { id, role, ... }
     req.user = payload;
     return next();
   } catch (e) {
     return res.status(401).json({ message: "Token inválido" });
   }
+};
+
+/* Rutas públicas: adjunta req.user si el token es válido; nunca rechaza */
+const optionalAuth = (req, res, next) => {
+  const token = getToken(req);
+
+  if (token) {
+    try {
+      req.user = jwt.verify(token, getJwtSecret());
+    } catch (e) {
+      // Token ausente o inválido: se atiende como petición anónima
+    }
+  }
+
+  return next();
 };
 
 /* Solo ADMIN */
@@ -80,4 +95,4 @@ const verifyApiKey = (req, res, next) => {
 };
 
 
-module.exports = { verifyToken, verifyAdmin, verifyClient, verifyClientOrAdmin, verifyApiKey };
+module.exports = { optionalAuth, verifyToken, verifyAdmin, verifyClient, verifyClientOrAdmin, verifyApiKey };
