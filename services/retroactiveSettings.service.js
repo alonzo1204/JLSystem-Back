@@ -4,6 +4,7 @@ const sequelize = require("../db/connection");
 const Event = require("../models/event");
 const RetroactiveBenefitSetting = require("../models/retroactiveBenefitSetting");
 const { getEventBlockReason } = require("../utils/subscriptionEligibility");
+const { ACTIONS, recordAudit } = require("./benefitAudit.service");
 const { isBenefitSchemaReady } = require("./benefitSchema.service");
 const { isQrOnly } = require("./eventModality.service");
 
@@ -49,6 +50,12 @@ async function changeSelection({ eventId, adminId }) {
       if (reason) return { reason };
     }
 
+    const previous = await RetroactiveBenefitSetting.findByPk(1, {
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    const previousEventId = previous?.eventId ?? null;
+
     // Repetir la misma selección no reinicia changedAt
     await sequelize.query(
       `INSERT INTO "RetroactiveBenefitSettings"
@@ -65,6 +72,24 @@ async function changeSelection({ eventId, adminId }) {
         transaction,
       }
     );
+
+    if (previousEventId !== eventId) {
+      let action = ACTIONS.EVENT_CHANGED;
+      if (eventId === null) action = ACTIONS.EVENT_CLEARED;
+      else if (previousEventId === null) action = ACTIONS.EVENT_SELECTED;
+
+      await recordAudit(
+        {
+          action,
+          adminId: adminId ?? null,
+          eventId: eventId ?? previousEventId,
+          targetType: "EVENT",
+          targetId: eventId ?? previousEventId,
+          details: { previousEventId, newEventId: eventId },
+        },
+        transaction
+      );
+    }
 
     return { reason: null };
   });

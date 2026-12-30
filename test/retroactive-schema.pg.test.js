@@ -4,7 +4,15 @@ const { test, describe, before, after, mock } = require("node:test");
 const assert = require("node:assert/strict");
 
 const migration = h.load("migrations/20261230200000-create-retroactive-benefit-tables.js");
+const adminMigration = h.load("migrations/20261231000000-create-benefit-admin-tables.js");
+const ADMIN_TABLES = [
+  "SubscriptionBenefitAudits",
+  "SubscriptionBenefitNotifications",
+  "SubscriptionBenefitReviewResolutions",
+  "SubscriptionBenefitTaskStates",
+];
 const TABLES = [
+  ...ADMIN_TABLES,
   "EventModalities",
   "RetroactiveBenefitSettings",
   "SubscriptionBenefitJobs",
@@ -33,6 +41,7 @@ describe("esquema de MP04", { skip: !h.enabled && "requiere TEST_PG_PORT" }, () 
     mock.method(console, "warn", () => {});
     const queryInterface = h.sequelize.getQueryInterface();
     const fromSync = await describeTables();
+    await adminMigration.down(queryInterface);
     await migration.down(queryInterface);
     assert.equal((await describeTables()).columns.length, 0);
 
@@ -50,12 +59,26 @@ describe("esquema de MP04", { skip: !h.enabled && "requiere TEST_PG_PORT" }, () 
     assert.equal((await h.select(event)).status, 503);
     assert.equal((await h.call("GET", "/api/subscriptions/retroactive-event")).body.schemaReady, false);
 
+    const dashboard = await h.call("GET", "/api/subscriptions/benefits/dashboard");
+    assert.equal(dashboard.status, 200);
+    assert.equal(dashboard.body.automation.schemaReady, false);
+    const tasks = await h.call("GET", "/api/subscriptions/benefits/tasks");
+    assert.equal(tasks.status, 503);
+
     const users = await h.models.User.count();
     await migration.up(queryInterface);
     await migration.up(queryInterface); // repetible
+
+    // Solo con las tablas de MP04 se conserva el comportamiento de MP04
+    assert.equal((await h.select(event)).status, 200);
+    const late = await h.buy(client, event, 1);
+    assert.equal((await h.validate(late)).body.subscriptionBenefit.applied, true);
+
+    await adminMigration.up(queryInterface);
+    await adminMigration.up(queryInterface);
     await h.sequelize.sync(); // y compatible con el arranque
     assert.deepEqual(await describeTables(), fromSync);
-    assert.equal(await h.models.User.count(), users);
+    assert.equal(await h.models.User.count(), users + 2);
     assert.equal((await h.select(event)).status, 200);
   });
 });

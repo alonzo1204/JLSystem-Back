@@ -12,6 +12,10 @@ const {
   activationState,
   onSubscriptionSaved,
 } = require("../services/subscriptionBenefitQueue.service");
+const { ACTIONS, recordAudit } = require("../services/benefitAudit.service");
+const {
+  countRegisteredUsages,
+} = require("../services/subscriptionDuplication.service");
 
 const {
   activateFromValidation,
@@ -2715,6 +2719,17 @@ exports.update = async (req, res) => {
       );
 
 
+    // Usos ya consumidos: ningún cambio de plan puede quedar por debajo
+    const registeredUsages =
+      countRegisteredUsages(
+        sub
+      );
+
+
+    let limitDecision =
+      null;
+
+
     // El panel reenvía el plan actual en cada edición
     const previousPlanId =
       Number(
@@ -2815,15 +2830,26 @@ exports.update = async (req, res) => {
           previousPlanLimit > 0 &&
           previousDuplicationLimit > previousPlanLimit;
 
+        // Tampoco se deja un límite inferior a lo ya consumido
+        const minLimit =
+          Math.max(
+            newDuplicationLimit,
+            registeredUsages
+          );
+
+        const needsDecision =
+          hasCompensation ||
+          registeredUsages > newDuplicationLimit;
+
         const confirmedLimit =
           req.body.confirmedDuplicationLimit;
 
 
         if (
-          hasCompensation &&
+          needsDecision &&
           !(
             Number.isInteger(confirmedLimit) &&
-            confirmedLimit >= newDuplicationLimit &&
+            confirmedLimit >= minLimit &&
             confirmedLimit <= 12
           )
         ) {
@@ -2833,7 +2859,7 @@ exports.update = async (req, res) => {
             .json({
 
               message:
-                "La suscripción tiene usos compensados. Indica confirmedDuplicationLimit con el límite total que debe quedar en el nuevo plan.",
+                "La suscripción tiene usos compensados o consumidos por encima del nuevo plan. Indica confirmedDuplicationLimit con el límite total que debe quedar.",
 
               code:
                 "DUPLICATION_COMPENSATION_DECISION_REQUIRED",
@@ -2846,6 +2872,16 @@ exports.update = async (req, res) => {
               newPlanLimit:
                 newDuplicationLimit,
 
+              currentCompensation:
+                hasCompensation
+                  ? previousDuplicationLimit - previousPlanLimit
+                  : 0,
+
+              duplicationUsed:
+                registeredUsages,
+
+              minLimit,
+
               maxLimit:
                 12,
             });
@@ -2853,9 +2889,29 @@ exports.update = async (req, res) => {
 
 
         sub.duplicationLimit =
-          hasCompensation
+          needsDecision
             ? confirmedLimit
             : newDuplicationLimit;
+
+
+        if (
+          needsDecision
+        ) {
+
+          limitDecision = {
+            previousPlanId,
+            newPlanId:
+              Number(resolvedPlan.id),
+            previousLimit:
+              previousDuplicationLimit,
+            previousPlanLimit,
+            newPlanLimit:
+              newDuplicationLimit,
+            duplicationUsed:
+              registeredUsages,
+            confirmedLimit,
+          };
+        }
       }
 
 
@@ -3378,9 +3434,65 @@ exports.update = async (req, res) => {
         );
 
 
+        // Pudo consumirse un uso desde que se leyó la suscripción
+        const stored =
+          await Subscription.findByPk(
+            sub.id,
+            {
+              attributes: [
+                "id",
+                "duplicationUsed",
+                "duplicationLog",
+              ],
+              transaction,
+              lock:
+                transaction.LOCK.UPDATE,
+            }
+          );
+
+
+        if (
+          sub.changed("duplicationLimit") &&
+          stored &&
+          countRegisteredUsages(stored) >
+          sub.duplicationLimit
+        ) {
+
+          throw Object.assign(
+            new Error("Límite inferior al consumo"),
+            {
+              code:
+                "DUPLICATION_USAGE_CHANGED",
+            }
+          );
+        }
+
+
         await sub.save({
           transaction,
         });
+
+
+        if (
+          limitDecision
+        ) {
+
+          await recordAudit(
+            {
+              action:
+                ACTIONS.DUPLICATION_LIMIT_CONFIRMED,
+              adminId:
+                req.user.id,
+              targetType:
+                "SUBSCRIPTION",
+              targetId:
+                sub.id,
+              details:
+                limitDecision,
+            },
+            transaction
+          );
+        }
 
 
         await onSubscriptionSaved({
@@ -3514,6 +3626,22 @@ exports.update = async (req, res) => {
   } catch (
   err
   ) {
+
+    if (
+      err.code ===
+      "DUPLICATION_USAGE_CHANGED"
+    ) {
+
+      return res
+        .status(409)
+        .json({
+          message:
+            "El consumo de la suscripción cambió durante la edición. Vuelve a intentarlo.",
+          code:
+            err.code,
+        });
+    }
+
 
     console.error(
       "update error:",

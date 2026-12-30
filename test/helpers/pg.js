@@ -39,6 +39,7 @@ stubModule("utils/emailHelper", {
   sendCancellationEmail: async () => true,
   sendRaffleTicketsEmail: async () => true,
   sendEntryQrEmail: async () => true,
+  sendSubscriptionBonusEmail: async () => true,
 });
 stubModule("services/autoEnroll.service", {
   autoEnrollSubscribersForEvent: async () => {},
@@ -59,6 +60,10 @@ const models = {
   Job: load("models/subscriptionBenefitJob"),
   Review: load("models/subscriptionBenefitReview"),
   Modality: load("models/eventModality"),
+  Audit: load("models/subscriptionBenefitAudit"),
+  TaskState: load("models/subscriptionBenefitTaskState"),
+  Resolution: load("models/subscriptionBenefitReviewResolution"),
+  Notification: load("models/subscriptionBenefitNotification"),
 };
 
 const app = express();

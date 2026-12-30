@@ -871,7 +871,52 @@ Evento:
 };
 
 
+const escapeHtml = (value) =>
+  String(value ?? "").replace(
+    /[&<>"']/g,
+    (char) => `&#${char.charCodeAt(0)};`
+  );
+
+// Bonus de suscripción concedido después de validar la compra. A diferencia de
+// los demás, propaga el error: quien lo llama decide si reintentar.
+const sendSubscriptionBonusEmail = async ({
+  emails,
+  fullName,
+  eventName,
+  bonusTickets,
+  tickets = [],
+}) => {
+  const siteUrl = process.env.FRONTEND_URL || "https://jlvozpasala.com";
+
+  const numbers = tickets.length
+    ? `<p>Tus números adicionales:</p>
+       <p style="font-size:18px;font-weight:bold;line-height:1.8;">${tickets
+         .map(escapeHtml)
+         .join(" &nbsp; ")}</p>`
+    : "<p>Tus números se asignarán cuando se genere el sorteo.</p>";
+
+  await transporter.sendMail({
+    from: `"JL • VozPasala" <${process.env.MAIL_USER}>`,
+    to: emails.join(","),
+    subject: `🎁 Recibiste ${bonusTickets} ticket(s) adicionales - ${String(
+      eventName
+    ).replace(/[\r\n]+/g, " ")}`,
+    html: `
+      <h2>¡Hola, ${escapeHtml(fullName)}!</h2>
+      <p>Por tu suscripción recibiste <strong>${bonusTickets} ticket(s)
+      adicionales</strong> para el evento
+      <strong>${escapeHtml(eventName)}</strong>.</p>
+      ${numbers}
+      <p>Puedes consultar todos tus tickets con tu DNI en
+      <a href="${escapeHtml(siteUrl)}">${escapeHtml(siteUrl)}</a>.</p>
+    `,
+  });
+
+  return true;
+};
+
 module.exports = {
+  sendSubscriptionBonusEmail,
   sendVerificationEmail,
   sendSubscriptionEmail,
   sendCancellationEmail,

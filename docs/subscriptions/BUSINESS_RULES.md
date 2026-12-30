@@ -2,11 +2,11 @@
 
 Numeración oficial confirmada por el propietario en MP03. Zona horaria de negocio: **America/Lima** (RN13).
 
-| Regla | Enunciado | Estado tras MP04 |
+| Regla | Enunciado | Estado tras MP05 |
 |---|---|---|
 | RN01 | Retroactividad únicamente para compras elegibles del evento actual | Implementada; requiere habilitación |
 | RN02 | Duplicación retroactiva automática al activar una suscripción | Implementada; requiere habilitación |
-| RN03 | Reprocesamiento administrativo idempotente | Pendiente (MP05); el motor ya es idempotente |
+| RN03 | Reprocesamiento administrativo idempotente | Aplicada: por compra o por cliente, solo en el evento actual y sin depender del interruptor |
 | RN04 | Nunca generar nuevos tickets ni bonus en eventos finalizados | Aplicada al bonus. La asignación de la compra original solo se bloquea en `FINALIZED`/`DRAWN` |
 | RN05 | Un bonus sin registro de consumo se reconoce sin volver a generar tickets | Aplicada de forma preventiva en el motor; sin reparación masiva |
 | RN06 | Conservar los incrementos administrativos de `duplicationLimit` | Aplicada. Un cambio real de plan con compensación exige decisión explícita |
@@ -27,7 +27,7 @@ Los eventos exclusivamente QR no deben recibir números de sorteo. `qrEnabled` n
 
 **Aplicada:** se marcan con `qrOnly`. Sin esa marca, el evento conserva su comportamiento.
 
-La retroactividad se habilita con `SUBSCRIPTION_RETROACTIVE_ENABLED` y la selección del evento. Ver [MP04](../audit/MP04_AUTOMATIC_RETROACTIVE_BENEFITS.md).
+La retroactividad se habilita con `SUBSCRIPTION_RETROACTIVE_ENABLED` y la selección del evento. Ver [MP04](../audit/MP04_AUTOMATIC_RETROACTIVE_BENEFITS.md). Las herramientas administrativas están en [MP05](../audit/MP05_ADMIN_BENEFIT_CONTROL.md).
 
 ## Fuera de alcance
 
@@ -45,10 +45,12 @@ Son criterios de implementación, no reglas confirmadas. Cambiarlos requiere dec
 | Compra retroactiva | Sin suscripción original; la cubre la única suscripción del titular pagada y efectiva en el momento de evaluarla |
 | Evento seleccionado tarde | Si se elige después del inicio efectivo de la suscripción, sus compras ya validadas no se procesan solas |
 | Venció antes de validar una compra previa | No se presume derecho: va a revisión |
-| Cambio legítimo de plan | El plan nuevo es distinto del anterior; repone `duplicationLimit` al del plan |
+| Cambio legítimo de plan | El plan nuevo es distinto del anterior; repone `duplicationLimit` al del plan. Si hay compensación, o el consumo lo supera, exige un límite confirmado |
+| Compra con bonus | No se elimina ni cambia de evento, DNI o cantidad hasta que existan reglas de anulación |
 
 ## Propuestas pendientes (no confirmadas)
 
 - P-02: ¿Una compra cubierta por una suscripción **reemplazada** antes de vencer conserva el derecho? Hoy va a revisión.
 - P-03 (resuelta por MP04): las compras hechas antes de aprobarse el pago se tratan como retroactivas en el evento actual.
 - P-04: Registrar fecha de validación de pago y motivo de baja para distinguir revocación de vencimiento.
+- P-05: ¿Qué ocurre con el uso, los números y el resto de compras al anular una compra con bonus?

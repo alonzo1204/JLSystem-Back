@@ -18,6 +18,7 @@ const Event = require("../models/event");
 const Plan = require("../models/plan");
 const RaffleNumber = require("../models/RaffleNumber");
 const Subscription = require("../models/subscription");
+const SubscriptionBenefitReview = require("../models/subscriptionBenefitReview");
 const User = require("../models/user");
 
 const {
@@ -28,6 +29,8 @@ const {
   getDuplicationLimitByPlan,
   requiresReview,
 } = require("../utils/subscriptionEligibility");
+const { ACTIONS, recordAudit } = require("./benefitAudit.service");
+const { enqueueBonusNotification } = require("./benefitNotification.service");
 const { isBenefitSchemaReady } = require("./benefitSchema.service");
 const { isQrOnly } = require("./eventModality.service");
 const {
@@ -45,11 +48,13 @@ const SOURCES = Object.freeze({
 });
 
 // La activación y la renovación dependen del interruptor de retroactividad.
-// ADMIN_REPROCESS queda reservado para MP05.
+// ADMIN_REPROCESS no: es una decisión explícita, limitada al evento actual.
 function isSourceEnabled(source) {
-  if (source === SOURCES.PURCHASE_VALIDATION) return true;
-  if (source === SOURCES.ADMIN_REPROCESS) return false;
-  return isRetroactiveEnabled();
+  return (
+    source === SOURCES.PURCHASE_VALIDATION ||
+    source === SOURCES.ADMIN_REPROCESS ||
+    isRetroactiveEnabled()
+  );
 }
 
 const MAX_TRANSACTION_ATTEMPTS = 3;
@@ -71,6 +76,16 @@ function getActiveDuplicationUsages(log) {
   return normalizeDuplicationLog(log).filter(
     (entry) => entry.status === DUPLICATION_STATUS.APPLIED
   );
+}
+
+/** Eventos consumidos: el mayor entre el contador y el historial. */
+function countRegisteredUsages(subscription) {
+  const events = new Set(
+    getActiveDuplicationUsages(subscription.duplicationLog).map((entry) =>
+      Number(entry.eventId)
+    )
+  );
+  return Math.max(Number(subscription.duplicationUsed || 0), events.size);
 }
 
 // Lista de ids de una entrada, incluyendo el campo singular antiguo
@@ -439,15 +454,11 @@ function createBonus({
  * Bloquea al cliente titular. Debe ser el primer bloqueo de la transacción,
  * igual que en la validación del pago de una suscripción.
  */
-function lockClientByDni(dni, transaction) {
+function lockClientByDni(dni, transaction, lock = transaction.LOCK.UPDATE) {
   const normalized = String(dni ?? "").trim();
   if (!normalized) return null;
 
-  return Client.findOne({
-    where: { dni: normalized },
-    transaction,
-    lock: transaction.LOCK.UPDATE,
-  });
+  return Client.findOne({ where: { dni: normalized }, transaction, lock });
 }
 
 /**
@@ -505,9 +516,16 @@ async function findRetroactiveSubscription({
   return { subscriptionId: id };
 }
 
-// Un caso por compra y motivo; repetirlo solo suma ocurrencias
+// Un caso por compra y motivo; repetirlo suma ocurrencias. Si estaba resuelto,
+// vuelve a abrirse. Uno descartado sigue cerrado, pero el panel lo señala.
 async function saveReview(review, transaction) {
   if (!(await isBenefitSchemaReady(transaction))) return;
+
+  const previous = await SubscriptionBenefitReview.findOne({
+    where: { purchaseId: review.purchaseId, reason: review.reason },
+    transaction,
+    lock: transaction.LOCK.UPDATE,
+  });
 
   await sequelize.query(
     `INSERT INTO "SubscriptionBenefitReviews"
@@ -517,12 +535,30 @@ async function saveReview(review, transaction) {
              'OPEN', 1, :now, :now)
      ON CONFLICT ("purchaseId", "reason") DO UPDATE
        SET "source" = EXCLUDED."source",
+           "status" = CASE "SubscriptionBenefitReviews"."status"
+                        WHEN 'RESOLVED' THEN 'OPEN'
+                        ELSE "SubscriptionBenefitReviews"."status" END,
            "subscriptionId" = EXCLUDED."subscriptionId",
            "eventId" = EXCLUDED."eventId",
            "occurrences" = "SubscriptionBenefitReviews"."occurrences" + 1,
            "updatedAt" = EXCLUDED."updatedAt"`,
     { replacements: { ...review, now: new Date() }, transaction }
   );
+
+  if (previous?.status === "RESOLVED") {
+    await recordAudit(
+      {
+        action: ACTIONS.REVIEW_REOPENED,
+        adminId: null,
+        eventId: review.eventId,
+        targetType: "REVIEW",
+        targetId: previous.id,
+        reason: "El motor volvió a detectar la misma inconsistencia",
+        details: { purchaseId: review.purchaseId, reason: review.reason },
+      },
+      transaction
+    );
+  }
 }
 
 // ======================================================
@@ -534,8 +570,12 @@ async function run({
   subscriptionId,
   source,
   expectedEventId,
+  dryRun = false,
   transaction,
 }) {
+  // La simulación corre en una transacción de solo lectura, que no admite bloqueos
+  const lock = dryRun ? null : transaction.LOCK.UPDATE;
+
   const result = {
     evaluated: false,
     applied: false,
@@ -584,12 +624,9 @@ async function run({
   });
   if (!preview) return reject("PURCHASE_NOT_FOUND");
 
-  const client = await lockClientByDni(preview.dni, transaction);
+  const client = await lockClientByDni(preview.dni, transaction, lock);
 
-  const purchase = await User.findByPk(purchaseId, {
-    transaction,
-    lock: transaction.LOCK.UPDATE,
-  });
+  const purchase = await User.findByPk(purchaseId, { transaction, lock });
 
   if (!purchase) return reject("PURCHASE_NOT_FOUND");
   if (purchase.dni !== preview.dni) {
@@ -621,11 +658,18 @@ async function run({
   const existingBonus = await User.findOne({
     where: { subscriptionBonusOfUserId: purchase.id },
     transaction,
-    lock: transaction.LOCK.UPDATE,
+    lock,
   });
 
+  const isAdminReprocess = source === SOURCES.ADMIN_REPROCESS;
+
   // Sin suscripción original ni retroactividad no hay nada que evaluar
-  if (!hasOriginalSubscription && !existingBonus && !isRetroactiveEnabled()) {
+  if (
+    !hasOriginalSubscription &&
+    !existingBonus &&
+    !isAdminReprocess &&
+    !isRetroactiveEnabled()
+  ) {
     return result;
   }
 
@@ -653,12 +697,21 @@ async function run({
     return reject("PURCHASE_EVENT_CHANGED");
   }
 
-  const event = await Event.findByPk(purchase.eventId, {
-    transaction,
-    lock: transaction.LOCK.UPDATE,
-  });
+  const event = await Event.findByPk(purchase.eventId, { transaction, lock });
 
   if (!event) return reject("EVENT_NOT_FOUND");
+
+  // Un administrador solo reprocesa el evento actual y abierto, ni siquiera
+  // para anotar un bonus existente
+  if (isAdminReprocess) {
+    const selection = await getSelection({ transaction, lock: !dryRun });
+    if (Number(selection?.eventId) !== result.eventId) {
+      return reject("EVENT_NOT_SELECTED");
+    }
+
+    const eventBlockReason = getEventBlockReason(event);
+    if (eventBlockReason) return reject(eventBlockReason);
+  }
 
   if (existingBonus) {
     const grantingId = Number(existingBonus.subscriptionIdAtPurchase);
@@ -677,7 +730,7 @@ async function run({
 
     // RN01/RN12: fuera de la validación ordinaria, solo el evento seleccionado
     if (!hasOriginalSubscription || source !== SOURCES.PURCHASE_VALIDATION) {
-      const selection = await getSelection({ transaction, lock: true });
+      const selection = await getSelection({ transaction, lock: !dryRun });
       const selected = Number(selection?.eventId) === result.eventId;
 
       if (hasOriginalSubscription) {
@@ -707,7 +760,7 @@ async function run({
     include: [{ model: Plan, as: "plan", required: true }],
     transaction,
     // Sin `of` también se bloquearía la fila del plan
-    lock: { level: transaction.LOCK.UPDATE, of: Subscription },
+    lock: lock && { level: lock, of: Subscription },
   });
 
   const ownsSubscription = async () => {
@@ -829,6 +882,19 @@ async function run({
   // Se concede, pero la suscripción tiene datos que conviene revisar
   if (usage.reasons.length) flag(usage.reasons[0]);
 
+  if (dryRun) {
+    // Mismos números que producirían createBonus y registerUsage
+    if (!existingBonus) {
+      result.wouldApply = true;
+      result.bonusTickets = quantity;
+      result.consumedNewUsage = !eventConsumed;
+    }
+    result.projectedUsed = eventLogged
+      ? usage.storedUsed
+      : Math.max(usage.storedUsed, usage.activeUsages.length + 1);
+    return result;
+  }
+
   let bonus = existingBonus;
 
   if (!bonus) {
@@ -890,6 +956,14 @@ async function run({
 
   result.duplicationUsed = registered.duplicationUsed;
 
+  // El correo de validación ya incluye los números del bonus
+  if (result.applied && source !== SOURCES.PURCHASE_VALIDATION) {
+    await enqueueBonusNotification(
+      { bonus, clientId: subscription.clientId },
+      transaction
+    );
+  }
+
   return result;
 }
 
@@ -910,7 +984,7 @@ async function applySubscriptionBenefit(args) {
   }
 
   const execute = async (transaction) => {
-    const result = await run({ ...args, transaction });
+    const result = await run({ ...args, dryRun: false, transaction });
     if (result.review) await saveReview(result.review, transaction);
     return result;
   };
@@ -929,6 +1003,37 @@ async function applySubscriptionBenefit(args) {
   }
 }
 
+/**
+ * Qué haría applySubscriptionBenefit con cada compra, sin escribir nada:
+ * PostgreSQL rechaza cualquier escritura en esta transacción. El resultado no
+ * se reserva; al ejecutar se evalúa todo otra vez.
+ *
+ * Cada compra se evalúa por separado: varias del mismo evento y suscripción
+ * pueden indicar consumedNewUsage, pero consumirán un solo uso.
+ */
+function previewSubscriptionBenefits({ purchaseIds, source, expectedEventId }) {
+  return sequelize.transaction(async (transaction) => {
+    await sequelize.query(
+      "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
+      { transaction }
+    );
+
+    const results = [];
+    for (const purchaseId of purchaseIds) {
+      results.push(
+        await run({
+          purchaseId,
+          source,
+          expectedEventId,
+          dryRun: true,
+          transaction,
+        })
+      );
+    }
+    return results;
+  });
+}
+
 // Unicidad, interbloqueo o fallo de serialización
 function isRetryable(error) {
   return (
@@ -940,8 +1045,10 @@ function isRetryable(error) {
 module.exports = {
   SOURCES,
   applySubscriptionBenefit,
+  previewSubscriptionBenefits,
   assignTicketsIfNecessary,
   lockClientByDni,
+  countRegisteredUsages,
   inspectSubscriptionUsage,
   loadSubscriptionBonuses,
 };

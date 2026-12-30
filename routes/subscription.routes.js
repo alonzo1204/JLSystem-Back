@@ -9,6 +9,9 @@ router.get("/retroactive-event",    verifyAdmin, retroactiveEvent.get);
 router.put("/retroactive-event",    verifyAdmin, retroactiveEvent.set);   // { eventId }
 router.delete("/retroactive-event", verifyAdmin, retroactiveEvent.clear);
 
+// Administración de beneficios (solo admin). Antes de "/:id".
+router.use("/benefits", require("./subscriptionBenefits.routes"));
+
 // Crear suscripción (cliente o admin)
 router.post("/", verifyClientOrAdmin, subCtrl.create);
 

@@ -259,11 +259,16 @@ describe("RN05 e historial incompleto", () => {
 });
 
 describe("contrato del servicio", () => {
-  for (const source of ["SUBSCRIPTION_ACTIVATION", "ADMIN_REPROCESS", "RENEWAL_EFFECTIVE_START"]) {
-    test(`${source} todavía no concede`, async () => {
+  for (const [source, reason] of [
+    ["SUBSCRIPTION_ACTIVATION", "SOURCE_NOT_ENABLED"],
+    ["RENEWAL_EFFECTIVE_START", "SOURCE_NOT_ENABLED"],
+    // No depende del interruptor, pero sí del evento seleccionado
+    ["ADMIN_REPROCESS", "EVENT_NOT_SELECTED"],
+  ]) {
+    test(`${source} no concede sin configurar la retroactividad`, async () => {
       purchase(100, { status: true });
       const result = await apply(100, { source });
-      assert.equal(result.reason, "SOURCE_NOT_ENABLED");
+      assert.equal(result.reason, reason);
       assert.equal(bonuses().length, 0);
     });
   }

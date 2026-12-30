@@ -11,13 +11,17 @@ const Client = require("../models/client");
 const Event = require("../models/event");
 const Subscription = require("../models/subscription");
 const SubscriptionBenefitJob = require("../models/subscriptionBenefitJob");
+const SubscriptionBenefitTaskState = require("../models/subscriptionBenefitTaskState");
 const User = require("../models/user");
 
 const {
   BENEFIT_STATUSES,
   evaluateRetroactiveEligibility,
 } = require("../utils/subscriptionEligibility");
-const { isBenefitSchemaReady } = require("./benefitSchema.service");
+const {
+  isBenefitAdminSchemaReady,
+  isBenefitSchemaReady,
+} = require("./benefitSchema.service");
 const {
   getSelection,
   getSelectionBlockReason,
@@ -33,6 +37,12 @@ const MAX_ATTEMPTS = 5;
 const LEASE_MS = 5 * 60 * 1000;
 const POLL_MS = 15 * 1000;
 const RETRY_BASE_MS = 30 * 1000;
+
+// Cada toma procesa un tramo y devuelve la tarea a la cola: ninguna necesita
+// conservar su arriendo más que ese tramo
+const PURCHASES_PER_RUN = 25;
+const RUN_BUDGET_MS = 60 * 1000;
+const MAX_STORED_RESULTS = 100;
 
 // ======================================================
 // DISPARADOR
@@ -160,20 +170,67 @@ async function claimJob() {
   return job || null;
 }
 
-// Solo escribe quien conserva el arriendo
-function release(job, values) {
-  return SubscriptionBenefitJob.update(
-    { leaseToken: null, leaseUntil: null, ...values },
-    { where: { id: job.id, leaseToken: job.leaseToken } }
-  );
+// Solo escribe quien conserva el arriendo. `state` se guarda con la tarea.
+function release(job, values, state) {
+  return sequelize.transaction(async (transaction) => {
+    const [owned] = await SubscriptionBenefitJob.update(
+      { leaseToken: null, leaseUntil: null, ...values },
+      { where: { id: job.id, leaseToken: job.leaseToken }, transaction }
+    );
+    if (owned && state) {
+      await SubscriptionBenefitTaskState.upsert(
+        { jobId: job.id, effectiveAt: job.effectiveAt, ...state },
+        { transaction }
+      );
+    }
+    return owned === 1;
+  });
 }
 
-const finish = (job, status, outcome, extra = {}) =>
-  release(job, { status, outcome, finishedAt: new Date(), ...extra });
+// Prolonga el arriendo; false si otra instancia ya tomó la tarea
+async function renewLease(job) {
+  const [owned] = await SubscriptionBenefitJob.update(
+    { leaseUntil: new Date(Date.now() + LEASE_MS) },
+    { where: { id: job.id, leaseToken: job.leaseToken } }
+  );
+  return owned === 1;
+}
 
-async function findCandidatePurchases({ dni, eventId, subscriptionId }) {
+const finish = (job, status, outcome, extra = {}, state = undefined) =>
+  release(job, { status, outcome, finishedAt: new Date(), ...extra }, state);
+
+// Conserva un resultado por compra, con un máximo. Si no caben, se descartan
+// antes los que no requieren revisión.
+function mergeResults(previous, results, eventId) {
+  const seen = new Set(results.map((result) => result.purchaseId));
+  const merged = [
+    ...(previous || []).filter(
+      (result) => result.eventId === eventId && !seen.has(result.purchaseId)
+    ),
+    ...results,
+  ];
+  if (merged.length <= MAX_STORED_RESULTS) return merged;
+
+  const review = merged.filter((result) => result.requiresReview);
+  const rest = merged.filter((result) => !result.requiresReview);
+  const room = MAX_STORED_RESULTS - review.length;
+
+  return room > 0
+    ? [...review, ...rest.slice(-room)]
+    : review.slice(-MAX_STORED_RESULTS);
+}
+
+// Siguiente tramo de compras sin bonus. `lastId` es el avance aunque todas las
+// leídas ya lo tuvieran.
+async function findCandidatePurchases({
+  dni,
+  eventId,
+  subscriptionId,
+  afterId,
+}) {
   const purchases = await User.findAll({
     where: {
+      id: { [Op.gt]: afterId || 0 },
       dni,
       eventId,
       status: true,
@@ -186,6 +243,7 @@ async function findCandidatePurchases({ dni, eventId, subscriptionId }) {
     },
     attributes: ["id"],
     order: [["id", "ASC"]],
+    limit: PURCHASES_PER_RUN,
   });
 
   const ids = purchases.map((purchase) => purchase.id);
@@ -195,7 +253,21 @@ async function findCandidatePurchases({ dni, eventId, subscriptionId }) {
   });
   const done = new Set(bonuses.map((b) => Number(b.subscriptionBonusOfUserId)));
 
-  return ids.filter((id) => !done.has(Number(id)));
+  return {
+    ids: ids.filter((id) => !done.has(Number(id))),
+    lastId: ids.at(-1) ?? afterId ?? null,
+    hasMore: ids.length === PURCHASES_PER_RUN,
+  };
+}
+
+// Avance de la tarea, si pertenece al mismo inicio efectivo
+async function loadState(job) {
+  const state = await SubscriptionBenefitTaskState.findByPk(job.id);
+  return state &&
+    new Date(state.effectiveAt).getTime() ===
+      new Date(job.effectiveAt).getTime()
+    ? state
+    : null;
 }
 
 async function processJob(job) {
@@ -219,7 +291,15 @@ async function processJob(job) {
 
   // Un evento elegido después del inicio efectivo no recibe nada automático
   const selection = await getSelection();
-  if (
+  const state = await loadState(job);
+  const authorizedEventId = state?.authorizedAt ? state.eventId : null;
+
+  if (authorizedEventId) {
+    // La autorización es para un evento concreto, no para el que toque
+    if (Number(selection?.eventId) !== authorizedEventId) {
+      return finish(job, "SKIPPED", "AUTHORIZED_EVENT_CHANGED");
+    }
+  } else if (
     !selection ||
     new Date(selection.changedAt) > new Date(job.effectiveAt)
   ) {
@@ -233,69 +313,115 @@ async function processJob(job) {
   }
 
   const client = await Client.findByPk(subscription.clientId);
-  const purchaseIds = await findCandidatePurchases({
+  // El avance de otro evento o de otra activación no sirve para este
+  const current = state?.eventId === event.id ? state : null;
+  // Sin avance guardado empieza una pasada: sus contadores parten de cero
+  const resuming = Boolean(current?.lastPurchaseId);
+  const progress = {
+    eventId: event.id,
+    lastPurchaseId: current?.lastPurchaseId ?? null,
+    evaluated: resuming ? current.evaluated : 0,
+    applied: current?.applied ?? 0,
+    failed: resuming ? current.failed : 0,
+    authorizedAt: current?.authorizedAt ?? null,
+    authorizedByAdminId: current?.authorizedByAdminId ?? null,
+  };
+
+  const chunk = await findCandidatePurchases({
     dni: client.dni,
     eventId: event.id,
     subscriptionId: Number(subscription.id),
+    afterId: progress.lastPurchaseId,
   });
 
   const results = [];
   const errors = [];
+  const deadline = Date.now() + RUN_BUDGET_MS;
+  let interrupted = false;
 
-  for (const purchaseId of purchaseIds) {
+  for (const purchaseId of chunk.ids) {
+    if (results.length + errors.length > 0 && Date.now() > deadline) {
+      interrupted = true;
+      break;
+    }
+    // Otra instancia la recuperó: es ella quien continúa
+    if (!(await renewLease(job))) return false;
+
+    progress.lastPurchaseId = purchaseId;
+    progress.evaluated += 1;
+
     try {
       const result = await applySubscriptionBenefit({
         purchaseId,
         subscriptionId: Number(subscription.id),
-        source: job.source,
+        // Queda constancia de que la concesión fue por decisión administrativa
+        source: authorizedEventId ? SOURCES.ADMIN_REPROCESS : job.source,
         expectedEventId: event.id,
       });
       const { assignment, review, ...summary } = result;
       results.push(summary);
+      if (result.applied) progress.applied += 1;
     } catch (error) {
+      progress.failed += 1;
       errors.push(`Compra #${purchaseId}: ${error.message}`);
     }
   }
 
-  // Conservar lo resuelto en intentos anteriores de este evento
-  const seen = new Set(results.map((result) => result.purchaseId));
-  const merged = [
-    ...(job.results || []).filter(
-      (result) => result.eventId === event.id && !seen.has(result.purchaseId)
-    ),
-    ...results,
-  ];
-  const progress = { eventId: event.id, results: merged };
+  const merged = mergeResults(job.results, results, event.id);
+  const values = { eventId: event.id, results: merged };
 
   if (errors.length) {
-    const lastError = errors.join("\n").slice(0, 2000);
-    console.error(`[RETROACTIVO] Tarea #${job.id}: ${lastError}`);
+    values.lastError = errors.join("\n").slice(0, 2000);
+    console.error(`[RETROACTIVO] Tarea #${job.id}: ${values.lastError}`);
+  }
 
+  // Quedan compras: vuelve a la cola sin gastar un intento
+  if (interrupted || chunk.hasMore) {
+    if (!interrupted) progress.lastPurchaseId = chunk.lastId;
+    return release(
+      job,
+      {
+        ...values,
+        status: "PENDING",
+        attempts: job.attempts - 1,
+        runAt: new Date(),
+      },
+      progress
+    );
+  }
+
+  // Fin de la pasada: un reintento empieza desde la primera compra
+  const { failed } = progress;
+  progress.lastPurchaseId = null;
+
+  if (failed) {
     if (job.attempts >= MAX_ATTEMPTS) {
-      return finish(job, "FAILED", "ATTEMPTS_EXHAUSTED", {
-        ...progress,
-        lastError,
-      });
+      return finish(job, "FAILED", "ATTEMPTS_EXHAUSTED", values, progress);
     }
-
-    return release(job, {
-      ...progress,
-      status: "PENDING",
-      lastError,
-      runAt: new Date(Date.now() + RETRY_BASE_MS * 2 ** (job.attempts - 1)),
-    });
+    return release(
+      job,
+      {
+        ...values,
+        status: "PENDING",
+        runAt: new Date(Date.now() + RETRY_BASE_MS * 2 ** (job.attempts - 1)),
+      },
+      progress
+    );
   }
 
   const review = merged.some((result) => result.requiresReview);
-  return finish(job, review ? "REVIEW" : "DONE", "PROCESSED", {
-    ...progress,
-    lastError: null,
-  });
+  return finish(
+    job,
+    review ? "REVIEW" : "DONE",
+    "PROCESSED",
+    { ...values, lastError: null },
+    progress
+  );
 }
 
 /** Procesa un lote de tareas vencidas. Devuelve cuántas tomó. */
 async function processDueJobs() {
-  if (!isRetroactiveEnabled() || !(await isBenefitSchemaReady())) return 0;
+  if (!isRetroactiveEnabled() || !(await isBenefitAdminSchemaReady())) return 0;
 
   const selection = await getSelection();
   if (selection) await discoverStartedSubscriptions(selection);
@@ -312,7 +438,13 @@ async function processDueJobs() {
     } catch (error) {
       console.error(`[RETROACTIVO] Tarea #${job.id}:`, error.message);
       await release(job, {
-        status: job.attempts >= MAX_ATTEMPTS ? "FAILED" : "PENDING",
+        ...(job.attempts >= MAX_ATTEMPTS
+          ? {
+              status: "FAILED",
+              outcome: "ATTEMPTS_EXHAUSTED",
+              finishedAt: new Date(),
+            }
+          : { status: "PENDING" }),
         lastError: String(error.message).slice(0, 2000),
         runAt: new Date(Date.now() + RETRY_BASE_MS * 2 ** (job.attempts - 1)),
       });

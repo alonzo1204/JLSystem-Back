@@ -27,6 +27,7 @@ stubModule("utils/emailHelper", {
   sendCancellationEmail: async () => true,
   sendRaffleTicketsEmail: async () => true,
   sendEntryQrEmail: async () => true,
+  sendSubscriptionBonusEmail: async () => true,
 });
 stubModule("services/autoEnroll.service", {
   autoEnrollSubscribersForEvent: async () => {},

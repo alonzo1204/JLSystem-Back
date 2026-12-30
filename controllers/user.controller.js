@@ -1265,6 +1265,54 @@ exports.update =
 
 
       // ==================================================
+      // 4.1 PROTEGER COMPRAS CON BONUS
+      // ==================================================
+      //
+      // Titular, evento y cantidad definen el bonus concedido.
+      // Cambiarlos lo dejaría sin relación con su compra. El
+      // panel reenvía todos los campos: solo cuenta un cambio real.
+      //
+      // ==================================================
+
+      const changesBenefitData =
+        ["eventId", "ticketsBought", "dni"].some(
+          field =>
+            updatePayload[field] !== undefined &&
+            String(updatePayload[field]).trim() !==
+            String(user[field]).trim()
+        );
+
+
+      if (
+        changesBenefitData &&
+        (
+          user.isSubscriptionBonus === true ||
+          await User.count({
+            where: {
+              subscriptionBonusOfUserId:
+                user.id,
+            },
+            transaction,
+          }) > 0
+        )
+      ) {
+
+        await transaction.rollback();
+
+
+        return res
+          .status(409)
+          .json({
+            error:
+              "No se puede cambiar el evento, el DNI ni la cantidad de tickets: la compra tiene un bonus de suscripción.",
+
+            code:
+              "PURCHASE_HAS_BONUS",
+          });
+      }
+
+
+      // ==================================================
       // 5. OBTENER EVENTO
       // ==================================================
 
@@ -1801,16 +1849,11 @@ exports.update =
 //
 // REGLAS:
 //
-// 1. Si se elimina una COMPRA NORMAL:
-//      - busca su bonus de suscripción;
-//      - libera los números de ambos;
-//      - elimina bonus;
-//      - elimina compra.
+// 1. Una compra SIN bonus se elimina y libera sus números.
 //
-// 2. Si se elimina directamente un BONUS:
-//      - libera únicamente sus números;
-//      - elimina únicamente el bonus;
-//      - NO elimina la compra original.
+// 2. Una compra CON bonus, o el propio bonus, no se elimina:
+//    el historial de la suscripción quedaría citando filas
+//    inexistentes y el uso consumido sin explicación (409).
 //
 // 3. Todo ocurre dentro de una transacción.
 //
@@ -1889,52 +1932,48 @@ exports.remove =
 
 
       // ==================================================
-      // 3. DETERMINAR QUÉ USERS DEBEN ELIMINARSE
+      // 3. PROTEGER BONUS DE SUSCRIPCIÓN
       // ==================================================
 
-      const userIdsToDelete =
-        [
-          user.id,
-        ];
+      const bonusId =
+        user.isSubscriptionBonus === true
+          ? user.id
+          : (
+            await User.findOne({
+
+              where: {
+                subscriptionBonusOfUserId:
+                  user.id,
+              },
+
+              attributes: [
+                "id",
+              ],
+
+              transaction,
+            })
+          )?.id;
 
 
-      let subscriptionBonus =
-        null;
+      if (bonusId) {
+
+        await transaction.rollback();
 
 
-      // ==================================================
-      // SI ES COMPRA ORIGINAL:
-      // BUSCAR BONUS GENERADO POR ESTA COMPRA
-      // ==================================================
+        return res
+          .status(409)
+          .json({
+            error:
+              "No se puede eliminar: hay un bonus de suscripción concedido. Eliminarlo dejaría inconsistente el historial de la suscripción.",
 
-      if (
-        user.isSubscriptionBonus !==
-        true
-      ) {
+            code:
+              user.isSubscriptionBonus === true
+                ? "SUBSCRIPTION_BONUS_PROTECTED"
+                : "PURCHASE_HAS_BONUS",
 
-        subscriptionBonus =
-          await User.findOne({
-
-            where: {
-              subscriptionBonusOfUserId:
-                user.id,
-            },
-
-            transaction,
-
-            lock:
-              transaction.LOCK.UPDATE,
+            bonusUserId:
+              bonusId,
           });
-
-
-        if (
-          subscriptionBonus
-        ) {
-
-          userIdsToDelete.push(
-            subscriptionBonus.id
-          );
-        }
       }
 
 
@@ -1942,12 +1981,8 @@ exports.remove =
       // 4. LIBERAR NÚMEROS DE RIFA
       // ==================================================
       //
-      // Cualquier número asignado a:
-      //
-      // - compra original
-      // - bonus
-      //
-      // vuelve al pool como AVAILABLE.
+      // Cualquier número asignado a la compra vuelve
+      // al pool como AVAILABLE.
       //
       // ==================================================
 
@@ -1956,10 +1991,8 @@ exports.remove =
 
           where: {
 
-            userId: {
-              [Op.in]:
-                userIdsToDelete,
-            },
+            userId:
+              user.id,
 
             status:
               "ASSIGNED",
@@ -2047,34 +2080,7 @@ exports.remove =
 
 
       // ==================================================
-      // 5. ELIMINAR BONUS PRIMERO
-      // ==================================================
-      //
-      // Si estamos eliminando una compra original,
-      // primero eliminamos el bonus relacionado.
-      //
-      // ==================================================
-
-      let bonusDeleted =
-        false;
-
-
-      if (
-        subscriptionBonus
-      ) {
-
-        await subscriptionBonus.destroy({
-          transaction,
-        });
-
-
-        bonusDeleted =
-          true;
-      }
-
-
-      // ==================================================
-      // 6. ELIMINAR USER SOLICITADO
+      // 5. ELIMINAR USER SOLICITADO
       // ==================================================
 
       await user.destroy({
@@ -2083,7 +2089,7 @@ exports.remove =
 
 
       // ==================================================
-      // 7. COMMIT
+      // 6. COMMIT
       // ==================================================
 
       await transaction.commit();
@@ -2094,7 +2100,7 @@ exports.remove =
 
 
       // ==================================================
-      // 8. RESPUESTA
+      // 7. RESPUESTA
       // ==================================================
 
       return res.json({
@@ -2106,21 +2112,19 @@ exports.remove =
           userId,
 
         deletedUserWasBonus:
-          user.isSubscriptionBonus ===
-          true,
+          false,
 
         subscriptionBonusDeleted:
-          bonusDeleted,
+          false,
 
         deletedBonusUserId:
-          subscriptionBonus?.id ??
           null,
 
         releasedRaffleNumbers:
           releasedNumbers,
 
         deletedUsers:
-          userIdsToDelete.length,
+          1,
 
       });
 
