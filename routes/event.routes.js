@@ -17,6 +17,7 @@ router.get("/", verifyAdmin, ctrl.findAll); // Obtener todos los eventos
 router.post("/", verifyAdmin, ctrl.create); // Crear nuevo evento
 router.get("/:id", verifyAdmin, ctrl.findOne); // Obtener evento por ID
 router.put("/:id", verifyAdmin, ctrl.update); // Actualizar evento
+router.patch("/:id/image", verifyAdmin, ctrl.updateImage); // Cambiar solo el flyer
 router.delete("/:id", verifyAdmin, ctrl.remove); // Eliminar evento
 
 module.exports = router;

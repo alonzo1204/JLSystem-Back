@@ -1,4 +1,5 @@
 const { Op } = require("sequelize");
+const { isImageUrl } = require("../validators/homeContent.validator");
 const Event = require("../models/event");
 const User = require("../models/user");
 const ExcelJS = require("exceljs");
@@ -630,6 +631,29 @@ exports.update = async (req, res) => {
   } catch (error) {
     console.error("Error al actualizar el evento:", error);
     return res.status(500).json({ error: "Error interno al actualizar" });
+  }
+};
+
+// Solo cambia el flyer: a diferencia de update, no lanza la auto-inscripción
+exports.updateImage = async (req, res) => {
+  const id = Number(req.params.id);
+  const { imageUrl } = req.body || {};
+
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ message: "Evento inválido" });
+  }
+  // La columna admite 255 caracteres
+  if (!isImageUrl(imageUrl) || imageUrl.length > 255) {
+    return res.status(400).json({ message: "El flyer no es una imagen válida" });
+  }
+
+  try {
+    const [rows] = await Event.update({ imageUrl }, { where: { id } });
+    if (!rows) return res.status(404).json({ message: "Evento no encontrado" });
+    return res.json({ id, imageUrl });
+  } catch (error) {
+    console.error("Error al cambiar el flyer:", error);
+    return res.status(500).json({ message: "Error al cambiar el flyer" });
   }
 };
 

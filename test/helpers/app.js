@@ -49,6 +49,7 @@ const models = {
   User: load("models/user"),
   Event: load("models/event"),
   RaffleNumber: load("models/RaffleNumber"),
+  HomeContent: load("models/homeContent"),
 };
 
 const raffleController = load("controllers/raffleNumber.controller");
@@ -57,6 +58,8 @@ const app = express();
 app.use(express.json());
 app.use("/api/subscriptions", load("routes/subscription.routes"));
 app.use("/api/users", load("routes/user.routes"));
+app.use("/api/events", load("routes/event.routes"));
+app.use("/api/home-content", load("routes/homeContent.routes"));
 
 const token = (payload) => jwt.sign(payload, process.env.JWT_SECRET);
 

@@ -67,6 +67,7 @@ app.use("/api/brands", require("./routes/brand.routes"));
 app.use("/api/entry-passes", require("./routes/entrypass.routes"));
 app.use("/api/subscriptions", require("./routes/subscription.routes"));
 app.use("/api/campaign", require("./routes/campaign.routes"));
+app.use("/api/home-content", require("./routes/homeContent.routes"));
 app.use("/api/notification", require("./routes/paymentNotification.routes"));
 
 
