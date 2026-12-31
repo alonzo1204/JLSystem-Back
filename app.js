@@ -14,6 +14,8 @@ require("./models/admin");
 require("./models/product");
 require("./models/vehicle");
 require("./models/client");
+require("./models/clientIdentity");
+require("./models/clientDniVerification");
 require("./models/emailVerification");
 require("./models/plan")
 require("./models/subscription");

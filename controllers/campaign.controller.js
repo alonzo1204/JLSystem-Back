@@ -4,6 +4,7 @@ const Event = require("../models/event");
 const RaffleNumber = require("../models/RaffleNumber");
 
 const Client = require("../models/client");
+const ClientDniVerification = require("../models/clientDniVerification");
 const User = require("../models/user");
 const EmailQueueService = require("../services/emailQueue.service");
 const {
@@ -106,22 +107,28 @@ exports.startCampaign = async (req, res) => {
         // números que le corresponden
         //--------------------------------------------------
 
-        const [clients, bonuses] = await Promise.all([
+        const [clients, bonuses, approvals] = await Promise.all([
 
             Client.findAll({
                 where: { dni: [...groups.keys()], isVerified: true },
-                attributes: ["dni", "email", "isVerified"]
+                attributes: ["id", "dni", "email", "isVerified"]
             }),
 
             User.findAll({
                 where: { eventId, isSubscriptionBonus: true },
                 attributes: ["id"]
+            }),
+
+            ClientDniVerification.findAll({
+                where: { dni: [...groups.keys()] },
+                attributes: ["clientId", "dni"]
             })
 
         ]);
 
         const clientByDni = new Map(clients.map((c) => [c.dni, c]));
         const bonusIds = new Set(bonuses.map((b) => b.id));
+        const approvedDnis = new Map(approvals.map((a) => [a.dni, a.clientId]));
 
         const users = [];
         let withheldTickets = 0;
@@ -134,7 +141,12 @@ exports.startCampaign = async (req, res) => {
                     email: row.email,
                     isBonus: bonusIds.has(row.userId)
                 })),
-                verifiedEmailOf(clientByDni.get(dni), dni)
+                {
+                    email: verifiedEmailOf(clientByDni.get(dni), dni),
+                    ownsDni:
+                        approvedDnis.has(dni) &&
+                        approvedDnis.get(dni) === clientByDni.get(dni)?.id
+                }
             );
 
             withheldTickets += withheld.length;

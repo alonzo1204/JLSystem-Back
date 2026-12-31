@@ -6,7 +6,7 @@ const path = require("path");
 const sequelize = require("../db/connection");
 const Event = require("../models/event");
 const EntryPass = require("../models/entryPass");
-const { canAccessDni } = require("../middleware/ownership");
+const { canAccessPasses } = require("../middleware/ownership");
 // ❌ QUITADO: const { customAlphabet } = require("nanoid");
 const QRCode = require("qrcode");
 const PDFDocument = require("pdfkit");
@@ -237,14 +237,6 @@ exports.setQrUrl = async (req, res, next) => {
     next(err);
   }
 };
-
-// Un cliente solo ve sus propios pases
-async function canAccessPasses(req, passes) {
-  for (const dni of new Set(passes.map((pass) => pass.userDni))) {
-    if (!(await canAccessDni(req, dni))) return false;
-  }
-  return true;
-}
 
 // ====== LISTADOS por purchaseId (retro-compatibilidad) ======
 /** GET /api/entry-passes/by-purchase/:purchaseId */
@@ -534,17 +526,21 @@ exports.purchaseTicketsPdf = async (req, res, next) => {
 };
 
 // =================== "MIS TICKETS" (DNI-first) ===================
+// Pases del DNI de la cuenta; sin DNI aprobado, solo los de sus compras
+const ownPasses = ({ dni, all, purchaseIds }) => ({
+  userDni: dni,
+  ...(all ? {} : { purchaseId: [...purchaseIds] }),
+});
+
 // GET /api/entry-passes/me
 exports.meList = async (req, res, next) => {
   try {
-    const dni = req.ownDni;
-
     const eventId = req.query.eventId ? Number(req.query.eventId) : undefined;
     const status = req.query.status ? String(req.query.status) : undefined;
 
     const passes = await EntryPass.findAll({
       where: {
-        userDni: dni,
+        ...ownPasses(req.access),
         ...(eventId ? { eventId } : {}),
         ...(status ? { status } : {}),
       },
@@ -600,10 +596,9 @@ exports.meList = async (req, res, next) => {
 // GET /api/entry-passes/me/:code/qr.svg
 exports.meQrSvg = async (req, res, next) => {
   try {
-    const dni = req.ownDni;
     const code = req.params.code;
 
-    const pass = await EntryPass.findOne({ where: { code, userDni: dni } });
+    const pass = await EntryPass.findOne({ where: { code, ...ownPasses(req.access) } });
     if (!pass) return res.status(404).send("Not found");
 
     const rawSvg = await QRCode.toString(pass.code, {
@@ -643,10 +638,9 @@ exports.meQrSvg = async (req, res, next) => {
 // GET /api/entry-passes/me/:code/ticket.pdf?download=0
 exports.meTicketPdf = async (req, res, next) => {
   try {
-    const dni = req.ownDni;
     const code = req.params.code;
 
-    const pass = await EntryPass.findOne({ where: { code, userDni: dni } });
+    const pass = await EntryPass.findOne({ where: { code, ...ownPasses(req.access) } });
     if (!pass) return res.status(404).send("Not found");
 
     const event = await Event.findByPk(pass.eventId);
@@ -675,9 +669,7 @@ exports.meTicketPdf = async (req, res, next) => {
 // GET /api/entry-passes/me/tickets.pdf?download=0
 exports.meTicketsPdf = async (req, res, next) => {
   try {
-    const dni = req.ownDni;
-
-    const where = { userDni: dni };
+    const where = ownPasses(req.access);
     if (req.query.eventId) where.eventId = Number(req.query.eventId);
 
     const passes = await EntryPass.findAll({ where, order: [["id", "ASC"]] });

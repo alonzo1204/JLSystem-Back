@@ -59,6 +59,8 @@ const models = {
   EntryPass: load("models/entryPass"),
   Admin: load("models/admin"),
   EmailVerification: load("models/emailVerification"),
+  ClientIdentity: load("models/clientIdentity"),
+  DniVerification: load("models/clientDniVerification"),
 };
 
 const raffleController = load("controllers/raffleNumber.controller");

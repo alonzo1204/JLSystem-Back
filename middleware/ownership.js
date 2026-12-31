@@ -1,42 +1,57 @@
-const Client = require("../models/client");
+const {
+  getPurchaseAccess,
+  canSeePurchase,
+} = require("../services/purchaseAccess.service");
+
+const FULL_ACCESS = { all: true };
 
 /**
- * Indica si la petición puede ver datos de ese DNI: el administrador siempre,
- * el cliente solo si es el suyo. El DNI se lee de la base, no del token.
+ * Acceso de la petición a las compras: total para el administrador; para el
+ * cliente, el de su cuenta. El DNI se lee de la base, no del token.
  */
-async function canAccessDni(req, dni) {
-  if (req.user?.role === "admin") return true;
-  if (req.user?.role !== "client" || !dni) return false;
+const accessOf = (req) => {
+  if (req.user?.role === "admin") return FULL_ACCESS;
+  if (req.user?.role !== "client") return null;
+  return getPurchaseAccess(req.user.id);
+};
 
-  // Comparación exacta: "123 " y "123" son cuentas distintas
-  return (await getOwnDni(req)) === String(dni);
-}
+const deny = (res) => res.status(403).json({ message: "No autorizado" });
 
-/** DNI de la cuenta que hace la petición, o null. */
-async function getOwnDni(req) {
-  const client = await Client.findByPk(req.user.id, { attributes: ["dni"] });
-  return client?.dni ? String(client.dni) : null;
-}
-
-/* Para rutas con :dni */
+/* Para rutas con :dni. Deja en req.access qué compras se pueden mostrar */
 const verifyDniOwner = async (req, res, next) => {
   try {
-    if (await canAccessDni(req, req.params.dni)) return next();
-    return res.status(403).json({ message: "No autorizado" });
+    const access = await accessOf(req);
+    // Comparación exacta: "123 " y "123" son cuentas distintas
+    if (!access || (access !== FULL_ACCESS && access.dni !== req.params.dni)) {
+      return deny(res);
+    }
+    req.access = access;
+    return next();
   } catch (error) {
     return next(error);
   }
 };
 
 /* Para "mis datos": el DNI sale de la cuenta; se ignora el que envíe la URL */
-const loadOwnDni = async (req, res, next) => {
+const loadOwnAccess = async (req, res, next) => {
   try {
-    req.ownDni = await getOwnDni(req);
-    if (req.ownDni) return next();
-    return res.status(403).json({ message: "No autorizado" });
+    req.access = await getPurchaseAccess(req.user.id);
+    return req.access ? next() : deny(res);
   } catch (error) {
     return next(error);
   }
 };
 
-module.exports = { canAccessDni, verifyDniOwner, loadOwnDni };
+/** Un cliente solo ve los pases de compras que puede ver. */
+async function canAccessPasses(req, passes) {
+  const access = await accessOf(req);
+  if (!access) return false;
+  if (access === FULL_ACCESS) return true;
+  return passes.every(
+    (pass) =>
+      String(pass.userDni) === access.dni &&
+      canSeePurchase(access, pass.purchaseId)
+  );
+}
+
+module.exports = { verifyDniOwner, loadOwnAccess, canAccessPasses };

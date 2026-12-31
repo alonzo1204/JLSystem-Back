@@ -4,7 +4,7 @@ const { test, before, after, beforeEach, afterEach, mock } = require("node:test"
 const assert = require("node:assert/strict");
 const bcrypt = require("bcrypt");
 
-const { Client, User, Event, EntryPass, RaffleNumber, Admin, EmailVerification } = h.models;
+const { Client, User, Event, EntryPass, RaffleNumber, Admin, EmailVerification, DniVerification } = h.models;
 let api;
 
 before(async () => {
@@ -15,6 +15,8 @@ beforeEach(() => {
   mock.method(Client, "findByPk", async (id) => ({
     dni: id === 10 ? "12345678" : "99999999",
   }));
+  // DNI aprobado: la cuenta ve todo lo suyo
+  mock.method(DniVerification, "findOne", async () => ({}));
   mock.method(User, "findAll", async () => []);
   mock.method(RaffleNumber, "findAll", async () => []);
   mock.method(EntryPass, "findAll", async () => [{ id: 1, userDni: "12345678" }]);

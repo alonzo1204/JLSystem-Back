@@ -2,6 +2,7 @@ const User = require("../models/user");
 const RaffleNumber = require("../models/RaffleNumber");
 const Event = require("../models/event");
 const { isQrOnly } = require("../services/eventModality.service");
+const { canSeeTicket } = require("../services/purchaseAccess.service");
 
 const { Op } = require("sequelize");
 const ExcelJS = require("exceljs");
@@ -3504,6 +3505,17 @@ exports.getTicketsByDniGrouped =
 
 
         if (!event) {
+          continue;
+        }
+
+
+        // Compras del DNI que esta cuenta no puede ver
+        if (
+          !canSeeTicket(
+            req.access,
+            ticket
+          )
+        ) {
           continue;
         }
 

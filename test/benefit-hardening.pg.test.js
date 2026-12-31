@@ -22,14 +22,25 @@ test("reparto: cada dirección recibe solo lo suyo", () => {
     { number: "B", email: STRANGER },
     { number: "C", email: STRANGER, isBonus: true },
   ];
-  assert.deepEqual(planDeliveries(rows, "titular@x.com"), {
+  assert.deepEqual(planDeliveries(rows, { email: "titular@x.com", ownsDni: true }), {
     deliveries: [
       { email: "titular@x.com", tickets: ["A", "B", "C"] },
       { email: STRANGER, tickets: ["B"] },
     ],
     withheld: [],
   });
-  assert.deepEqual(planDeliveries(rows, null), {
+  // DNI sin aprobar: sus compras y sus bonus, no las compras con otro correo
+  assert.deepEqual(
+    planDeliveries([...rows, { number: "D" }], { email: "titular@x.com", ownsDni: false }),
+    {
+      deliveries: [
+        { email: "titular@x.com", tickets: ["A", "C"] },
+        { email: STRANGER, tickets: ["B"] },
+      ],
+      withheld: ["D"],
+    }
+  );
+  assert.deepEqual(planDeliveries(rows, { email: null, ownsDni: false }), {
     deliveries: [
       { email: "titular@x.com", tickets: ["A"] },
       { email: STRANGER, tickets: ["B"] },
@@ -60,6 +71,7 @@ describe("cierre del backend de beneficios", { skip: !h.enabled && "requiere TES
     process.env.SUBSCRIPTION_RETROACTIVE_ENABLED = "true";
     plan = await h.createPlan();
     client = await h.createClient({ isVerified: true });
+    await h.approveDni(client);
     event = await h.createEvent();
   });
   afterEach(() => mock.restoreAll());

@@ -76,7 +76,16 @@ const models = {
   Notification: load("models/subscriptionBenefitNotification"),
   EntryPass: load("models/entryPass"),
   EmailVerification: load("models/emailVerification"),
+  ClientIdentity: load("models/clientIdentity"),
+  DniVerification: load("models/clientDniVerification"),
 };
+
+// Como en app.js
+for (const model of Object.values(sequelize.models)) {
+  if (typeof model.associate === "function" && !model.associations.event) {
+    model.associate(sequelize.models);
+  }
+}
 
 const app = express();
 app.use(express.json());
@@ -87,6 +96,7 @@ app.use("/api/clients", load("routes/client.routes"));
 app.use("/api/plans", load("routes/plan.routes"));
 app.use("/api/entry-passes", load("routes/entrypass.routes"));
 app.use("/api/campaign", load("routes/campaign.routes"));
+app.use("/api/raffle-numbers", load("routes/raffle.routes"));
 app.use(load("middleware/errorHandler"));
 
 const token = jwt.sign({ id: 7, role: "admin" }, process.env.JWT_SECRET);
@@ -154,6 +164,13 @@ function createClient(overrides = {}) {
   });
 }
 
+const approveDni = (client) =>
+  models.DniVerification.create({
+    clientId: client.id,
+    dni: client.dni,
+    source: "ADMIN",
+  });
+
 const createEvent = (overrides = {}) =>
   models.Event.create({
     name: "Evento",
@@ -213,7 +230,7 @@ const numbersOf = (client) =>
   models.RaffleNumber.count({ where: { dni: client.dni, status: "ASSIGNED" } });
 
 module.exports = {
-  enabled, sequelize, models, raffleEmails, load, start, stop, reset, call, clientToken,
-  inDays, dateOnly, createPlan, createClient, createEvent, createSubscription,
+  enabled, sequelize, models, raffleEmails, load, start, stop, reset, call, token, clientToken,
+  inDays, dateOnly, createPlan, createClient, approveDni, createEvent, createSubscription,
   buy, validate, activate, select, bonusesOf, numbersOf,
 };

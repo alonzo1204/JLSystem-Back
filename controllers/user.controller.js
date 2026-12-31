@@ -23,7 +23,7 @@ const {
 } = require("../services/subscriptionDuplication.service");
 
 const {
-  findVerifiedEmail,
+  findTicketOwner,
   planDeliveries,
 } = require("../services/ticketRecipients.service");
 
@@ -1666,7 +1666,7 @@ exports.update =
                   })
                 ),
               ],
-              await findVerifiedEmail(
+              await findTicketOwner(
                 user.dni
               )
             );

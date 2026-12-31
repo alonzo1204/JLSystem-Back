@@ -13,6 +13,8 @@ router.post('/:id/verify', verifyAdmin, controller.adminVerifyClient);
 // (opcional) Des-verificar
 router.post('/:id/unverify', verifyAdmin, controller.adminUnverifyClient);
 router.post("/login", loginLimiter, controller.loginClient);
+router.post("/google", loginLimiter, controller.loginWithGoogle);
+router.post("/google/register", accountLimiter, controller.registerWithGoogle);
 router.post("/resend-verification", accountLimiter, controller.resendVerificationEmail);
 
 // Rutas protegidas por token del cliente
@@ -33,6 +35,9 @@ router.get(
 
 // Rutas de administración protegidas
 router.get("/", verifyAdmin, controller.getAllClients);
+router.get("/dni-reviews", verifyAdmin, controller.listDniReviews);
+router.post("/:id/verify-dni", verifyAdmin, controller.approveDni);
+router.post("/:id/unverify-dni", verifyAdmin, controller.revokeDni);
 router.delete("/:id", verifyAdmin, controller.deleteClient);
 router.get("/lookup/:dni", verifyAdmin, controller.getClientNameByDni);
 

@@ -10,11 +10,20 @@ const EmailVerification = require("../models/emailVerification");
 const User = require("../models/user");
 const Event = require("../models/event");
 const Subscription = require("../models/subscription");
+const ClientDniVerification = require("../models/clientDniVerification");
+const {
+  canSeePurchase,
+  getDniStatus,
+  listPendingReviews,
+} = require("../services/purchaseAccess.service");
+const { verifySocialToken } = require("../services/firebaseToken.service");
+const socialLogin = require("../services/socialLogin.service");
 const { sendVerificationEmail, sendTemporaryPasswordEmail } = require("../utils/emailHelper");
 const { generateTempPassword } = require("../utils/passwordHelper");
 const { sessionVersion } = require("../utils/sessionVersion");
 const { isImageUrl } = require("../validators/homeContent.validator");
 const {
+  isDate,
   isDocument,
   isEmail,
 } = require("../validators/identity.validator");
@@ -42,6 +51,20 @@ const signClientToken = (client) =>
     getJwtSecret(),
     { expiresIn: "30d" }
   );
+
+/* Respuesta de un inicio de sesión correcto */
+const sessionOf = (client) => ({
+  token: signClientToken(client),
+  client: {
+    id: client.id,
+    email: client.email,
+    firstName: client.firstName,
+    lastName: client.lastName,
+    dni: client.dni,
+    imageUrl: client.imageUrl,
+    phone: client.phone,
+  },
+});
 
 /* Contraseña temporal: se guarda aparte y solo reemplaza a la actual cuando se
    usa. Así, quien conozca el correo y el DNI de alguien no puede dejarlo fuera. */
@@ -208,23 +231,113 @@ exports.loginClient = async (req, res) => {
       });
     }
 
-    const token = signClientToken(client);
-
-    return res.json({
-      token,
-      client: {
-        id: client.id,
-        email: client.email,
-        firstName: client.firstName,
-        lastName: client.lastName,
-        dni: client.dni,
-        imageUrl: client.imageUrl,
-        phone: client.phone
-      },
-    });
+    return res.json(sessionOf(client));
   } catch (err) {
     console.error("Error al hacer login:", err);
     return res.status(500).json({ message: "Error interno" });
+  }
+};
+
+/* --------------------- 3.1) Acceso con Google --------------------- */
+const sendSocialError = (res, error) => {
+  if (error.status) {
+    return res
+      .status(error.status)
+      .json({ message: error.message, code: error.code });
+  }
+  console.error("Error en el acceso con Google:", error);
+  return res.status(500).json({ message: "Error interno" });
+};
+
+// POST /clients/google { idToken }
+// Inicia sesión, o responde needsProfile si aún falta crear la cuenta.
+exports.loginWithGoogle = async (req, res) => {
+  try {
+    const profile = await verifySocialToken(req.body?.idToken);
+    const { client, claimed, ambiguous } =
+      await socialLogin.resolveClient(profile);
+
+    if (ambiguous) {
+      return res.status(409).json({
+        message: "No pudimos enlazar tu cuenta de Google. Contacta con soporte.",
+        code: "SOCIAL_ACCOUNT_CONFLICT",
+      });
+    }
+
+    if (!client) {
+      const [firstName = "", ...rest] = profile.name.split(/\s+/);
+      return res.json({
+        needsProfile: true,
+        profile: {
+          email: profile.email,
+          firstName,
+          lastName: rest.join(" "),
+          imageUrl: isImageUrl(profile.picture) ? profile.picture : null,
+        },
+      });
+    }
+
+    if (!client.isActive) {
+      return res
+        .status(403)
+        .json({ message: "Cuenta desactivada, contacta con soporte" });
+    }
+    if (!client.isVerified) {
+      return res.status(401).json({ message: "Cuenta no verificada" });
+    }
+    if (claimed) await clearTempPasswords(client.email);
+
+    return res.json(sessionOf(client));
+  } catch (error) {
+    return sendSocialError(res, error);
+  }
+};
+
+// POST /clients/google/register { idToken, dni, firstName, lastName, ... }
+exports.registerWithGoogle = async (req, res) => {
+  try {
+    const profile = await verifySocialToken(req.body?.idToken);
+
+    const text = (field) => String(req.body[field] ?? "").trim();
+    const dni = text("dni");
+    const firstName = text("firstName");
+    const lastName = text("lastName");
+    const phone = text("phone");
+    const address = text("address");
+    const { gender, birthday, imageUrl } = req.body;
+
+    const invalid =
+      (!isDocument(dni) && "DNI inválido.") ||
+      ((!firstName || !lastName) && "Nombres y apellidos requeridos.") ||
+      ((firstName.length > 255 || lastName.length > 255) &&
+        "Nombres o apellidos demasiado largos.") ||
+      (phone.length > 20 && "Teléfono inválido.") ||
+      (gender && !["M", "F", "Otro"].includes(gender) && "Género inválido.") ||
+      (birthday && !isDate(birthday) && "Fecha de nacimiento inválida.") ||
+      (address.length > 255 && "Dirección demasiado larga.") ||
+      (imageUrl && !isImageUrl(imageUrl) && "Imagen inválida.");
+    if (invalid) return res.status(400).json({ message: invalid });
+
+    const client = await socialLogin.createClient(profile, {
+      dni,
+      firstName,
+      lastName,
+      phone: phone || null,
+      gender: gender || null,
+      address: address || null,
+      birthday: birthday || null,
+      imageUrl: imageUrl || null,
+    });
+    if (!client) {
+      return res.status(409).json({
+        message: "Ya existe un cliente con ese email o DNI.",
+        code: "CLIENT_EXISTS",
+      });
+    }
+
+    return res.status(201).json(sessionOf(client));
+  } catch (error) {
+    return sendSocialError(res, error);
   }
 };
 
@@ -242,7 +355,9 @@ exports.getClientProfile = async (req, res) => {
     if (!client)
       return res.status(404).json({ message: "Cliente no encontrado" });
 
-    return res.json({ client });
+    return res.json({
+      client: { ...client.toJSON(), ...(await getDniStatus(id)) },
+    });
   } catch (err) {
     console.error("Error getClientProfile:", err);
     return res.status(500).json({ message: "Error interno al obtener perfil" });
@@ -257,7 +372,9 @@ exports.getMyProfile = async (req, res) => {
     });
     if (!client)
       return res.status(404).json({ message: "Cliente no encontrado" });
-    return res.json({ client });
+    return res.json({
+      client: { ...client.toJSON(), ...(await getDniStatus(client.id)) },
+    });
   } catch (err) {
     console.error("Error getMyProfile:", err);
     return res.status(500).json({ message: "Error interno" });
@@ -377,7 +494,9 @@ exports.getClientParticipation = async (req, res) => {
       include: [{ model: Event, as: "event" }],
     });
 
-    return res.json(participations);
+    return res.json(
+      participations.filter(({ id }) => canSeePurchase(req.access, id))
+    );
   } catch (err) {
     console.error("❌ Sequelize Error:", err);
     return res
@@ -646,6 +765,49 @@ exports.adminUnverifyClient = async (req, res) => {
     return res
       .status(500)
       .json({ ok: false, message: "Error al desverificar cuenta" });
+  }
+};
+
+/* --------------------- 14) DNI de la cuenta (admin) --------------------- */
+// GET /clients/dni-reviews: cuentas cuyo DNI tiene compras con otro correo
+exports.listDniReviews = async (_req, res, next) => {
+  try {
+    return res.json(await listPendingReviews());
+  } catch (error) {
+    return next(error);
+  }
+};
+
+// POST /clients/:id/verify-dni: la cuenta pasa a ver todas las compras del DNI
+exports.approveDni = async (req, res, next) => {
+  try {
+    const client = await Client.findByPk(Number(req.params.id) || 0, {
+      attributes: ["id", "dni"],
+    });
+    if (!client)
+      return res.status(404).json({ message: "Cliente no encontrado" });
+
+    await ClientDniVerification.upsert({
+      clientId: client.id,
+      dni: client.dni,
+      source: "ADMIN",
+      adminId: req.user.id,
+    });
+    return res.json({ message: "DNI aprobado", dniVerified: true });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+// POST /clients/:id/unverify-dni
+exports.revokeDni = async (req, res, next) => {
+  try {
+    await ClientDniVerification.destroy({
+      where: { clientId: Number(req.params.id) || 0 },
+    });
+    return res.json({ message: "Aprobación retirada", dniVerified: false });
+  } catch (error) {
+    return next(error);
   }
 };
 
