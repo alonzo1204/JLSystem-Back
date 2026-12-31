@@ -13,8 +13,10 @@ router.post('/:id/verify', verifyAdmin, controller.adminVerifyClient);
 // (opcional) Des-verificar
 router.post('/:id/unverify', verifyAdmin, controller.adminUnverifyClient);
 router.post("/login", loginLimiter, controller.loginClient);
-router.post("/google", loginLimiter, controller.loginWithGoogle);
-router.post("/google/register", accountLimiter, controller.registerWithGoogle);
+for (const provider of ["google", "facebook"]) {
+  router.post(`/${provider}`, loginLimiter, controller.socialLogin(provider));
+  router.post(`/${provider}/register`, accountLimiter, controller.socialRegister(provider));
+}
 router.post("/resend-verification", accountLimiter, controller.resendVerificationEmail);
 
 // Rutas protegidas por token del cliente

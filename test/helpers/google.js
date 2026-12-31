@@ -14,7 +14,7 @@ const certs = async () => ({
   headers: { "cache-control": "public, max-age=3600" },
 });
 
-function idToken({ uid = "g-1", claims = {}, options = {}, key = privateKey } = {}) {
+function idToken({ uid = "g-1", provider = "google.com", claims = {}, options = {}, key = privateKey } = {}) {
   return jwt.sign(
     {
       email: "ana@example.com",
@@ -22,8 +22,8 @@ function idToken({ uid = "g-1", claims = {}, options = {}, key = privateKey } = 
       name: "Ana María Prueba",
       picture: "https://lh3.googleusercontent.com/a/x",
       firebase: {
-        sign_in_provider: "google.com",
-        identities: { "google.com": [uid] },
+        sign_in_provider: provider,
+        identities: { [provider]: [uid] },
       },
       ...claims,
     },

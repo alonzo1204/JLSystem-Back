@@ -1,7 +1,7 @@
 const { DataTypes } = require("sequelize");
 const sequelize = require("../db/connection");
 
-// Cuenta externa (Google) con la que un cliente inicia sesión
+// Cuenta externa (Google o Facebook) con la que un cliente inicia sesión
 module.exports = sequelize.define(
   "ClientIdentity",
   {

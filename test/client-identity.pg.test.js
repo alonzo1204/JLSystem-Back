@@ -113,6 +113,62 @@ describe("identidad del cliente", { skip: !h.enabled && "requiere TEST_PG_PORT" 
     });
   });
 
+  describe("Facebook", () => {
+    const facebook = (path = "", body = {}, options = {}) =>
+      h.call("POST", `/api/clients/facebook${path}`, {
+        idToken: google.idToken({ provider: "facebook.com", uid: "f-1", ...options }), ...body,
+      }, "");
+    const data = { dni: "12345678", firstName: "Ana", lastName: "Prueba" };
+    const verify = async () => {
+      const { token } = await h.models.EmailVerification.findOne();
+      return h.call("GET", `/api/clients/verify-email?token=${token}`, undefined, "");
+    };
+
+    test("se registra, confirma el correo y recién entonces entra", async () => {
+      const first = await facebook();
+      assert.deepEqual([first.status, first.body.needsProfile, first.body.profile.email], [200, true, EMAIL]);
+      const created = await facebook("/register", { ...data, email: OTHER });
+      assert.equal(created.status, 201, JSON.stringify(created.body));
+      assert.deepEqual(
+        [created.body.needsVerification, created.body.token, created.body.email],
+        [true, undefined, EMAIL]
+      );
+      const pending = await facebook();
+      assert.deepEqual([pending.status, pending.body.code], [401, "EMAIL_NOT_VERIFIED"]);
+      assert.equal((await verify()).status, 200);
+      assert.ok((await facebook()).body.token);
+    });
+
+    test("nunca entra por correo a una cuenta existente", async () => {
+      await h.createClient({ email: EMAIL, isVerified: true });
+      const res = await facebook();
+      assert.deepEqual([res.body.needsProfile, res.body.token], [true, undefined]);
+      assert.equal((await facebook("/register", data)).status, 409);
+      assert.equal(await ClientIdentity.count(), 0);
+    });
+
+    test("sin correo en Facebook lo pide en el formulario", async () => {
+      const options = { claims: { email: undefined } };
+      assert.equal((await facebook("", {}, options)).body.profile.email, null);
+      assert.equal((await facebook("/register", data, options)).status, 400);
+      const res = await facebook("/register", { ...data, email: "Nueva@Example.com" }, options);
+      assert.deepEqual([res.status, res.body.email], [201, "nueva@example.com"]);
+    });
+
+    test("el dueño del correo entra con Google y el Facebook de otro deja de servir", async () => {
+      await facebook("/register", data);
+      const owner = await login();
+      assert.ok(owner.body.token);
+      assert.deepEqual((await ClientIdentity.findAll()).map((i) => i.provider), ["google"]);
+      assert.equal((await facebook()).body.needsProfile, true);
+    });
+
+    test("cada ruta acepta solo su proveedor", async () => {
+      assert.equal((await facebook("", { idToken: google.idToken() })).status, 401);
+      assert.equal((await login({ provider: "facebook.com" })).status, 401);
+    });
+  });
+
   describe("compras visibles", () => {
     let client, bearer, event, own, foreign;
     beforeEach(async () => {

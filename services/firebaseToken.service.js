@@ -8,8 +8,10 @@ const CERTS_URL =
 const DEFAULT_TTL = 60 * 60 * 1000;
 // Un token con clave inventada no puede forzar una descarga en cada intento
 const MIN_REFRESH = 60 * 1000;
-// Facebook no garantiza el correo: necesitará confirmarlo antes de habilitarse
-const PROVIDERS = { "google.com": "google" };
+const PROVIDERS = {
+  google: { id: "google.com", label: "Google" },
+  facebook: { id: "facebook.com", label: "Facebook" },
+};
 
 class SocialLoginError extends Error {
   constructor(status, code, message) {
@@ -35,28 +37,33 @@ async function getCert(kid) {
   return Object.hasOwn(certs, kid) ? certs[kid] : null;
 }
 
-const invalid = () =>
+const invalid = (label) =>
   new SocialLoginError(
     401,
     "SOCIAL_TOKEN_INVALID",
-    "No pudimos confirmar tu cuenta de Google. Inténtalo de nuevo."
+    `No pudimos confirmar tu cuenta de ${label}. Inténtalo de nuevo.`
   );
 
-/** { provider, providerUserId, email, name, picture } o SocialLoginError. */
-async function verifySocialToken(idToken) {
+/**
+ * { provider, providerUserId, email, emailVerified, name, picture } o
+ * SocialLoginError. Facebook no garantiza el correo: puede faltar y nunca se da
+ * por verificado.
+ */
+async function verifySocialToken(idToken, provider) {
+  const { id: signInProvider, label } = PROVIDERS[provider];
   const projectId = process.env.FIREBASE_PROJECT_ID;
   if (!projectId) {
     throw new SocialLoginError(
       503,
       "SOCIAL_LOGIN_DISABLED",
-      "El acceso con Google no está disponible."
+      `El acceso con ${label} no está disponible.`
     );
   }
 
   const kid =
     typeof idToken === "string" &&
     jwt.decode(idToken, { complete: true })?.header?.kid;
-  if (typeof kid !== "string") throw invalid();
+  if (typeof kid !== "string") throw invalid(label);
 
   let cert;
   try {
@@ -66,10 +73,10 @@ async function verifySocialToken(idToken) {
     throw new SocialLoginError(
       503,
       "SOCIAL_LOGIN_UNAVAILABLE",
-      "No pudimos contactar a Google. Inténtalo en unos minutos."
+      `No pudimos confirmar tu cuenta de ${label}. Inténtalo en unos minutos.`
     );
   }
-  if (!cert) throw invalid();
+  if (!cert) throw invalid(label);
 
   let claims;
   try {
@@ -80,17 +87,23 @@ async function verifySocialToken(idToken) {
       clockTolerance: 30,
     });
   } catch (error) {
-    throw invalid();
+    throw invalid(label);
   }
 
-  const signInProvider = claims.firebase?.sign_in_provider;
-  const provider = Object.hasOwn(PROVIDERS, signInProvider)
-    ? PROVIDERS[signInProvider]
-    : null;
   const providerUserId = claims.firebase?.identities?.[signInProvider]?.[0];
-  if (!claims.sub || !provider || !providerUserId) throw invalid();
+  if (
+    !claims.sub ||
+    !providerUserId ||
+    claims.firebase.sign_in_provider !== signInProvider
+  ) {
+    throw invalid(label);
+  }
 
-  if (!claims.email || claims.email_verified !== true) {
+  const emailVerified =
+    provider === "google" &&
+    Boolean(claims.email) &&
+    claims.email_verified === true;
+  if (provider === "google" && !emailVerified) {
     throw new SocialLoginError(
       403,
       "SOCIAL_EMAIL_UNVERIFIED",
@@ -101,7 +114,8 @@ async function verifySocialToken(idToken) {
   return {
     provider,
     providerUserId: String(providerUserId),
-    email: String(claims.email).trim().toLowerCase(),
+    email: claims.email ? String(claims.email).trim().toLowerCase() : null,
+    emailVerified,
     name: String(claims.name || "").trim(),
     picture: claims.picture || null,
   };

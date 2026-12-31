@@ -128,7 +128,10 @@ async function stop() {
   await admin(`DROP DATABASE "${database}" WITH (FORCE)`);
 }
 
+// Cada prueba es otro visitante: los límites por IP no se acumulan
+let visitor = 0;
 async function reset() {
+  visitor += 1;
   raffleEmails.length = 0;
   await sequelize.truncate({ cascade: true, restartIdentity: true });
 }
@@ -136,7 +139,11 @@ async function reset() {
 async function call(method, url, body, bearer = token) {
   const response = await fetch(base + url, {
     method,
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${bearer}` },
+    headers: {
+      "Content-Type": "application/json",
+      "X-Real-IP": `10.0.${visitor >> 8}.${visitor & 255}`,
+      Authorization: `Bearer ${bearer}`,
+    },
     body: body ? JSON.stringify(body) : undefined,
   });
   return { status: response.status, body: await response.json() };

@@ -1,6 +1,6 @@
 const crypto = require("node:crypto");
 const bcrypt = require("bcrypt");
-const { fn, col, where: sqlWhere, UniqueConstraintError } = require("sequelize");
+const { Op, fn, col, where: sqlWhere, UniqueConstraintError } = require("sequelize");
 const sequelize = require("../db/connection");
 const Client = require("../models/client");
 const ClientIdentity = require("../models/clientIdentity");
@@ -28,12 +28,13 @@ async function findByEmail(email, transaction) {
 
 /**
  * Cuenta que corresponde a una identidad ya validada. La primera vez la enlaza
- * con la cuenta que tenga ese correo.
+ * con la cuenta que tenga ese correo, solo si el proveedor lo garantiza.
  * Devuelve { client }, { client: null } si no hay cuenta, o { ambiguous: true }.
  */
 async function resolveClient(profile) {
   const linked = await ClientIdentity.findOne({ where: identityOf(profile) });
   if (linked) return { client: await Client.findByPk(linked.clientId) };
+  if (!profile.emailVerified) return { client: null };
 
   const password = await unusablePassword();
   return sequelize.transaction(async (transaction) => {
@@ -41,7 +42,7 @@ async function resolveClient(profile) {
     const { client } = found;
     if (!client || client.isActive === false) return found;
 
-    // Otra cuenta de Google ya enlazada no se reemplaza
+    // Otra cuenta del mismo proveedor ya enlazada no se reemplaza
     const [identity] = await ClientIdentity.findOrCreate({
       where: { clientId: client.id, provider: profile.provider },
       defaults: { providerUserId: profile.providerUserId },
@@ -51,9 +52,13 @@ async function resolveClient(profile) {
       return { ambiguous: true };
     }
 
-    // Sin verificar, la pudo crear cualquiera con este correo: su contraseña
-    // deja de servir
+    // Sin verificar, la pudo crear cualquiera con este correo: su contraseña y
+    // sus otros accesos dejan de servir
     if (!client.isVerified) {
+      await ClientIdentity.destroy({
+        where: { clientId: client.id, id: { [Op.ne]: identity.id } },
+        transaction,
+      });
       await client.update(
         { isVerified: true, password, tempPasswordExpires: null },
         { transaction }
@@ -76,7 +81,12 @@ async function createClient(profile, data) {
       if (existing || ambiguous) return null;
 
       const client = await Client.create(
-        { ...data, email: profile.email, password, isVerified: true },
+        {
+          ...data,
+          email: profile.email,
+          password,
+          isVerified: profile.emailVerified,
+        },
         { transaction }
       );
       await ClientIdentity.create(

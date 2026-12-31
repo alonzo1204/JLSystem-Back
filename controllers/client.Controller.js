@@ -66,6 +66,13 @@ const sessionOf = (client) => ({
   },
 });
 
+async function sendVerificationLink(email) {
+  const token = crypto.randomBytes(32).toString("hex");
+  const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  await EmailVerification.create({ email, token, expiresAt });
+  await sendVerificationEmail(email, token);
+}
+
 /* Contraseña temporal: se guarda aparte y solo reemplaza a la actual cuando se
    usa. Así, quien conozca el correo y el DNI de alguien no puede dejarlo fuera. */
 const TEMP_PREFIX = "pwtemp:";
@@ -151,11 +158,7 @@ exports.registerClient = async (req, res) => {
       imageUrl,
     });
 
-    const token = crypto.randomBytes(32).toString("hex");
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-
-    await EmailVerification.create({ email, token, expiresAt });
-    await sendVerificationEmail(email, token);
+    await sendVerificationLink(email);
 
     return res.json({
       message: "Registro exitoso. Revisa tu correo para verificar tu cuenta.",
@@ -238,28 +241,28 @@ exports.loginClient = async (req, res) => {
   }
 };
 
-/* --------------------- 3.1) Acceso con Google --------------------- */
+/* --------------------- 3.1) Acceso con Google y Facebook --------------------- */
 const sendSocialError = (res, error) => {
   if (error.status) {
     return res
       .status(error.status)
       .json({ message: error.message, code: error.code });
   }
-  console.error("Error en el acceso con Google:", error);
+  console.error("Error en el acceso social:", error);
   return res.status(500).json({ message: "Error interno" });
 };
 
-// POST /clients/google { idToken }
+// POST /clients/google y /clients/facebook { idToken }
 // Inicia sesión, o responde needsProfile si aún falta crear la cuenta.
-exports.loginWithGoogle = async (req, res) => {
+exports.socialLogin = (provider) => async (req, res) => {
   try {
-    const profile = await verifySocialToken(req.body?.idToken);
+    const profile = await verifySocialToken(req.body?.idToken, provider);
     const { client, claimed, ambiguous } =
       await socialLogin.resolveClient(profile);
 
     if (ambiguous) {
       return res.status(409).json({
-        message: "No pudimos enlazar tu cuenta de Google. Contacta con soporte.",
+        message: "No pudimos enlazar tu cuenta. Contacta con soporte.",
         code: "SOCIAL_ACCOUNT_CONFLICT",
       });
     }
@@ -283,7 +286,10 @@ exports.loginWithGoogle = async (req, res) => {
         .json({ message: "Cuenta desactivada, contacta con soporte" });
     }
     if (!client.isVerified) {
-      return res.status(401).json({ message: "Cuenta no verificada" });
+      return res.status(401).json({
+        message: "Confirma tu correo para entrar. Revisa el enlace que te enviamos.",
+        code: "EMAIL_NOT_VERIFIED",
+      });
     }
     if (claimed) await clearTempPasswords(client.email);
 
@@ -293,12 +299,14 @@ exports.loginWithGoogle = async (req, res) => {
   }
 };
 
-// POST /clients/google/register { idToken, dni, firstName, lastName, ... }
-exports.registerWithGoogle = async (req, res) => {
+// POST /clients/{google,facebook}/register { idToken, dni, firstName, ... }
+// Con Facebook no hay sesión hasta confirmar el correo.
+exports.socialRegister = (provider) => async (req, res) => {
   try {
-    const profile = await verifySocialToken(req.body?.idToken);
+    const profile = await verifySocialToken(req.body?.idToken, provider);
 
     const text = (field) => String(req.body[field] ?? "").trim();
+    if (!profile.email) profile.email = text("email").toLowerCase();
     const dni = text("dni");
     const firstName = text("firstName");
     const lastName = text("lastName");
@@ -308,6 +316,7 @@ exports.registerWithGoogle = async (req, res) => {
 
     const invalid =
       (!isDocument(dni) && "DNI inválido.") ||
+      (!isEmail(profile.email) && "Correo inválido.") ||
       ((!firstName || !lastName) && "Nombres y apellidos requeridos.") ||
       ((firstName.length > 255 || lastName.length > 255) &&
         "Nombres o apellidos demasiado largos.") ||
@@ -335,6 +344,17 @@ exports.registerWithGoogle = async (req, res) => {
       });
     }
 
+    if (!client.isVerified) {
+      // Si el envío falla, la cuenta existe y puede pedir otro enlace
+      await sendVerificationLink(client.email).catch((error) =>
+        console.error("Error al enviar la verificación:", error)
+      );
+      return res.status(201).json({
+        needsVerification: true,
+        email: client.email,
+        message: "Registro exitoso. Revisa tu correo para verificar tu cuenta.",
+      });
+    }
     return res.status(201).json(sessionOf(client));
   } catch (error) {
     return sendSocialError(res, error);
