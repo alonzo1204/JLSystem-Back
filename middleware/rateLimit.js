@@ -1,7 +1,15 @@
 // Límites por IP. En memoria: suficiente con una sola instancia.
+const { isIP } = require("node:net");
 const { rateLimit } = require("express-rate-limit");
 
 const MINUTE = 60 * 1000;
+
+// Railway pone un proxy intermedio delante: req.ip sería la suya, compartida por
+// muchos visitantes. X-Real-IP la escribe su borde y pisa la que mande el cliente.
+const clientKey = (req) => {
+  const realIp = String(req.headers["x-real-ip"] || "").trim();
+  return isIP(realIp) ? realIp : req.ip;
+};
 
 const limiter = (windowMs, limit, extra = {}) =>
   rateLimit({
@@ -9,6 +17,7 @@ const limiter = (windowMs, limit, extra = {}) =>
     limit,
     standardHeaders: true,
     legacyHeaders: false,
+    keyGenerator: clientKey,
     message: { message: "Demasiados intentos. Espera unos minutos." },
     ...extra,
   });
