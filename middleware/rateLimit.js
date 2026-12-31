@@ -18,6 +18,10 @@ module.exports = {
   loginLimiter: limiter(15 * MINUTE, 10, { skipSuccessfulRequests: true }),
   // Envían correos o crean cuentas
   accountLimiter: limiter(60 * MINUTE, 15),
-  // Consultas públicas por DNI: evita recorrer DNIs en masa
-  lookupLimiter: limiter(MINUTE, 40),
+  // Registro público de compras. Holgado: varias personas comparten IP móvil
+  purchaseLimiter: limiter(10 * MINUTE, 60, {
+    skip: (req) => req.user?.role === "admin",
+  }),
+  // Tope general por IP para toda la API
+  globalLimiter: limiter(MINUTE, 600),
 };

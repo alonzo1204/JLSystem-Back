@@ -40,7 +40,7 @@ const corsOptions = {
     if (!origin || allowedOrigins.includes(origin)) {
       callback(null, true);
     } else {
-      callback(new Error("Not allowed by CORS"));
+      callback(null, false); // sin cabeceras CORS el navegador lo bloquea
     }
   },
   methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
@@ -54,6 +54,7 @@ app.set("trust proxy", 1);
 app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 app.use(cors(corsOptions));
 app.options("*", cors(corsOptions));
+app.use("/api", require("./middleware/rateLimit").globalLimiter);
 app.use(express.json());
 
 app.get("/", (req, res) => {
@@ -74,18 +75,14 @@ app.use("/api/campaign", require("./routes/campaign.routes"));
 app.use("/api/home-content", require("./routes/homeContent.routes"));
 app.use("/api/notification", require("./routes/paymentNotification.routes"));
 
-// Errores no controlados: se registran aquí y nunca se envía el detalle
-app.use((err, _req, res, next) => {
-  if (res.headersSent) return next(err);
-  const status = err.status >= 400 && err.status < 500 ? err.status : 500;
-  if (status === 500) console.error("Error no controlado:", err);
-  return res
-    .status(status)
-    .json({ message: status === 500 ? "Error interno" : "Solicitud inválida" });
+app.use(require("./middleware/errorHandler"));
+
+
+// Un error no capturado se registra; no debe apagar el servicio
+process.on("unhandledRejection", (error) => {
+  console.error("Promesa rechazada sin capturar:", error);
 });
 
-
-2
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, async () => {
   try {

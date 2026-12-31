@@ -552,18 +552,26 @@ exports.create = async (req, res) => {
   }
 };
 
-exports.findAll = async (_, res) => {
-  const events = await Event.findAll({ order: [["id", "DESC"]] });
-  return res.json(events);
+exports.findAll = async (_, res, next) => {
+  try {
+    const events = await Event.findAll({ order: [["id", "DESC"]] });
+    return res.json(events);
+  } catch (error) {
+    return next(error);
+  }
 };
 
-exports.findOne = async (req, res) => {
-  const event = await Event.findByPk(req.params.id);
-  if (!event) return res.status(404).json({ msg: "Not found" });
-  return res.json({
-    ...event.toJSON(),
-    qrOnly: await isQrOnly(event.id),
-  });
+exports.findOne = async (req, res, next) => {
+  try {
+    const event = await Event.findByPk(req.params.id);
+    if (!event) return res.status(404).json({ msg: "Not found" });
+    return res.json({
+      ...event.toJSON(),
+      qrOnly: await isQrOnly(event.id),
+    });
+  } catch (error) {
+    return next(error);
+  }
 };
 
 exports.update = async (req, res) => {
@@ -687,7 +695,8 @@ exports.findPublicList = async (_, res) => {
     });
     res.json(events);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error("Error findPublicList:", err);
+    res.status(500).json({ error: "Error al obtener los eventos" });
   }
 };
 
@@ -734,9 +743,8 @@ exports.getAvailableTickets = async (req, res) => {
       disponibles,
     });
   } catch (err) {
-    res
-      .status(500)
-      .json({ error: "Error al obtener disponibilidad", details: err.message });
+    console.error("Error getAvailableTickets:", err);
+    res.status(500).json({ error: "Error al obtener disponibilidad" });
   }
 };
 

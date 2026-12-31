@@ -142,10 +142,7 @@ class PaymentNotificationController {
                     success: false,
 
                     message:
-                        "Error interno del servidor.",
-
-                    error:
-                        error.message
+                        "Error interno del servidor."
 
                 });
 

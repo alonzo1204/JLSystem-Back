@@ -1,3 +1,4 @@
+const crypto = require("node:crypto");
 const { Op } = require("sequelize");
 
 const User = require("../models/user");
@@ -12,6 +13,7 @@ const {
   sendRaffleTicketsEmail,
 } = require("../utils/emailHelper");
 
+const { validatePurchase } = require("../validators/identity.validator");
 const { BENEFIT_STATUSES } = require("../utils/subscriptionEligibility");
 const {
   SOURCES,
@@ -356,11 +358,19 @@ exports.create = async (req, res) => {
       new Date();
 
 
+    const { value: buyer, error: invalid } =
+      validatePurchase(req.body);
+
+    if (invalid) {
+      return res
+        .status(400)
+        .json({ error: invalid });
+    }
+
+    const { eventId, dni } = buyer;
     const {
-      eventId,
       amountPaid = 0,
       partialAmountPaid = 0,
-      dni,
     } = req.body;
 
     // ==================================================
@@ -807,8 +817,7 @@ exports.create = async (req, res) => {
     //
     // ==================================================
 
-    // El id lo asigna la base de datos
-    const { id: ignoredId, ...publicFields } = req.body;
+    // Solo los datos del comprador; el resto lo decide el backend
 
     const user =
       await User.create({
@@ -817,7 +826,7 @@ exports.create = async (req, res) => {
         // DATOS RECIBIDOS
         // ==============================================
 
-        ...publicFields,
+        ...buyer,
 
 
         // ==============================================
@@ -921,8 +930,14 @@ exports.create = async (req, res) => {
      */
     delete plainUser.eventId;
 
-    // Ruta pública: no exponer los datos de la suscripción del DNI enviado.
+    // Ruta pública: no revelar el código ni la suscripción del DNI enviado.
     delete plainUser.subscriptionSnapshot;
+    if (req.user?.role !== "admin") {
+      delete plainUser.code;
+      delete plainUser.hadActiveSubscriptionAtPurchase;
+      delete plainUser.subscriptionIdAtPurchase;
+      delete plainUser.subscriptionCheckedAt;
+    }
 
 
     return res
@@ -944,9 +959,6 @@ exports.create = async (req, res) => {
       .json({
         error:
           "Error al registrar usuario",
-
-        details:
-          err.message,
       });
   }
 };
@@ -957,9 +969,10 @@ exports.create = async (req, res) => {
 
 function generateCode() {
 
-  return Math.random()
-    .toString(36)
-    .slice(2, 8)
+  return Array.from({ length: 6 }, () =>
+    crypto.randomInt(36).toString(36)
+  )
+    .join("")
     .toUpperCase();
 }
 
@@ -2273,73 +2286,6 @@ exports.remove =
         });
     }
   };
-// ======================================================
-// OBTENER CODE POR DNI
-// ======================================================
-
-exports.getCodeByDni =
-  async (req, res) => {
-
-    const {
-      dni,
-    } = req.params;
-
-
-    try {
-
-      const user =
-        await User.findOne({
-          where: {
-            dni,
-          },
-        });
-
-
-      if (!user) {
-
-        return res
-          .status(404)
-          .json({
-            msg:
-              "Usuario no encontrado",
-          });
-      }
-
-
-      if (!user.status) {
-
-        return res
-          .status(403)
-          .json({
-            msg:
-              "Usuario aún no validado",
-          });
-      }
-
-
-      return res.json({
-        code:
-          user.code,
-      });
-
-    } catch (err) {
-
-      console.error(
-        "Error getCodeByDni:",
-        err
-      );
-
-
-      return res
-        .status(500)
-        .json({
-          error:
-            err.message,
-        });
-    }
-  };
-
-
 // ======================================================
 // BUSCAR USERS POR EVENT CODE
 // ======================================================

@@ -1,11 +1,10 @@
 const router = require('express').Router();
 const ctrl = require('../controllers/user.controller');
 const { verifyAdmin, optionalAuth } = require('../middleware/auth');
-const { lookupLimiter } = require('../middleware/rateLimit');
+const { purchaseLimiter } = require('../middleware/rateLimit');
 
 // Rutas públicas para clientes
-router.post('/', optionalAuth, ctrl.create);
-router.get('/code/:dni', lookupLimiter, ctrl.getCodeByDni);
+router.post('/', optionalAuth, purchaseLimiter, ctrl.create);
 
 // Rutas protegidas para admin
 router.get('/', verifyAdmin, ctrl.findAll);

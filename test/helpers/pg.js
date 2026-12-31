@@ -53,6 +53,9 @@ stubModule("services/autoEnroll.service", {
   autoEnrollSubscriberIntoEligibleEvents: async () => {},
 });
 
+// El administrador de prueba no tiene fila en Admins
+stubModule("services/adminStatus.service", { isAdminActive: async () => true });
+
 const express = require("express");
 const jwt = require("jsonwebtoken");
 const sequelize = load("db/connection");
@@ -84,6 +87,7 @@ app.use("/api/clients", load("routes/client.routes"));
 app.use("/api/plans", load("routes/plan.routes"));
 app.use("/api/entry-passes", load("routes/entrypass.routes"));
 app.use("/api/campaign", load("routes/campaign.routes"));
+app.use(load("middleware/errorHandler"));
 
 const token = jwt.sign({ id: 7, role: "admin" }, process.env.JWT_SECRET);
 const clientToken = jwt.sign({ id: 1, role: "client" }, process.env.JWT_SECRET);

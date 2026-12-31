@@ -12,6 +12,12 @@ const Event = require("../models/event");
 const Subscription = require("../models/subscription");
 const { sendVerificationEmail, sendTemporaryPasswordEmail } = require("../utils/emailHelper");
 const { generateTempPassword } = require("../utils/passwordHelper");
+const { sessionVersion } = require("../utils/sessionVersion");
+const { isImageUrl } = require("../validators/homeContent.validator");
+const {
+  isDocument,
+  isEmail,
+} = require("../validators/identity.validator");
 /* --------------------- Helpers --------------------- */
 const pick = (obj, allowed) =>
   Object.fromEntries(
@@ -25,22 +31,72 @@ const DUMMY_HASH = bcrypt.hashSync("sin-uso", 10);
 const isValidPassword = (value) =>
   typeof value === "string" && value.length >= MIN_PASSWORD_LENGTH;
 
+const signClientToken = (client) =>
+  jwt.sign(
+    {
+      id: client.id,
+      email: client.email,
+      role: "client",
+      pv: sessionVersion(client.password),
+    },
+    getJwtSecret(),
+    { expiresIn: "30d" }
+  );
+
+/* Contraseña temporal: se guarda aparte y solo reemplaza a la actual cuando se
+   usa. Así, quien conozca el correo y el DNI de alguien no puede dejarlo fuera. */
+const TEMP_PREFIX = "pwtemp:";
+const tempPasswordOf = (email) => ({
+  email,
+  token: { [Op.startsWith]: TEMP_PREFIX },
+});
+const clearTempPasswords = (email) =>
+  EmailVerification.destroy({ where: tempPasswordOf(email) });
+
+async function useTempPassword(client, password) {
+  const record = await EmailVerification.findOne({
+    where: tempPasswordOf(client.email),
+    order: [["id", "DESC"]],
+  });
+  if (!record) return false;
+
+  const hash = record.token.slice(TEMP_PREFIX.length);
+  if (!(await bcrypt.compare(password, hash))) return false;
+
+  await client.update({
+    password: hash,
+    tempPasswordExpires: record.expiresAt,
+  });
+  await clearTempPasswords(client.email);
+  return true;
+}
+
 /* --------------------- 1) Registro --------------------- */
 exports.registerClient = async (req, res) => {
   try {
     const {
       firstName,
       lastName,
-      dni,
-      email,
       phone,
       password,
       gender,
       address,
       birthday,
-      notes,
       imageUrl,
-    } = req.body;
+    } = req.body || {};
+    const dni = String(req.body?.dni ?? "").trim();
+    const email = String(req.body?.email ?? "").trim();
+
+    // El DNI da acceso a las compras: "12345678 " no puede pasar por otro
+    if (!isDocument(dni)) {
+      return res.status(400).json({ message: "DNI inválido." });
+    }
+    if (!isEmail(email)) {
+      return res.status(400).json({ message: "Correo inválido." });
+    }
+    if (imageUrl && !isImageUrl(imageUrl)) {
+      return res.status(400).json({ message: "Imagen inválida." });
+    }
 
     if (!isValidPassword(password)) {
       return res.status(400).json({
@@ -69,7 +125,6 @@ exports.registerClient = async (req, res) => {
       gender,
       address,
       birthday,
-      notes,
       imageUrl,
     });
 
@@ -92,6 +147,10 @@ exports.registerClient = async (req, res) => {
 exports.verifyEmail = async (req, res) => {
   try {
     const { token } = req.query;
+    // Solo enlaces de correo; en la tabla también hay contraseñas temporales
+    if (!/^[0-9a-f]{64}$/.test(String(token ?? ""))) {
+      return res.status(400).json({ message: "Token inválido o expirado." });
+    }
     const record = await EmailVerification.findOne({ where: { token } });
     if (!record || new Date(record.expiresAt) <= new Date())
       return res.status(400).json({ message: "Token inválido o expirado." });
@@ -120,10 +179,11 @@ exports.loginClient = async (req, res) => {
     // El mismo mensaje si falla el correo o la contraseña. El estado de la
     // cuenta solo se informa a quien conoce la contraseña.
     const client = await Client.findOne({ where: { email } });
-    const match = await bcrypt.compare(
+    let match = await bcrypt.compare(
       password,
       client?.password || DUMMY_HASH
     );
+    if (client && !match) match = await useTempPassword(client, password);
     if (!client || !match) {
       return res
         .status(401)
@@ -148,11 +208,7 @@ exports.loginClient = async (req, res) => {
       });
     }
 
-    const token = jwt.sign(
-      { id: client.id, email: client.email, role: "client" },
-      getJwtSecret(),
-      { expiresIn: "30d" }
-    );
+    const token = signClientToken(client);
 
     return res.json({
       token,
@@ -241,9 +297,13 @@ exports.updateClientProfile = async (req, res) => {
       "gender",
       "address",
       "birthday",
-      "notes",
       "imageUrl",
+      // Son las notas del administrador
+      ...(req.user?.role === "admin" ? ["notes"] : []),
     ]);
+    if (body.imageUrl && !isImageUrl(body.imageUrl)) {
+      return res.status(400).json({ message: "Imagen inválida" });
+    }
 
     const [updated] = await Client.update(body, { where: { id } });
     if (!updated) {
@@ -269,7 +329,9 @@ exports.changePassword = async (req, res) => {
       return res.status(400).json({ message: "ID inválido" });
 
     const isAdmin = req.user?.role === "admin";
-    const oldPassword = req.body.oldPassword || req.body.currentPassword || "";
+    const oldPassword = String(
+      req.body.oldPassword || req.body.currentPassword || ""
+    );
     const newPassword = req.body.newPassword || "";
 
     if (!isValidPassword(newPassword))
@@ -291,8 +353,13 @@ exports.changePassword = async (req, res) => {
 
     const hashed = await bcrypt.hash(newPassword, 10);
     await client.update({ password: hashed, tempPasswordExpires: null });
+    await clearTempPasswords(client.email);
 
-    return res.json({ message: "Contraseña actualizada" });
+    // Se cerraron todas las sesiones: el dueño recibe un token nuevo
+    return res.json({
+      message: "Contraseña actualizada",
+      ...(!isAdmin && { token: signClientToken(client) }),
+    });
   } catch (err) {
     console.error("Error changePassword:", err);
     return res.status(500).json({ message: "Error al cambiar contraseña" });
@@ -385,20 +452,23 @@ exports.deleteClient = async (req, res) => {
 /* --------------------- 10) Reenviar verificación --------------------- */
 exports.resendVerificationEmail = async (req, res) => {
   try {
-    const { email } = req.body;
+    const email = String(req.body?.email ?? "").trim();
+    // La misma respuesta exista o no la cuenta
+    const message =
+      "Si la cuenta existe y falta verificarla, te enviamos un correo.";
 
-    const client = await Client.findOne({ where: { email } });
-    if (!client)
-      return res.status(404).json({ message: "Cliente no encontrado" });
-    if (client.isVerified)
-      return res.status(400).json({ message: "La cuenta ya fue verificada" });
+    const client = email ? await Client.findOne({ where: { email } }) : null;
+    if (!client || client.isVerified) return res.json({ message });
 
     const token = crypto.randomBytes(32).toString("hex");
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
     await EmailVerification.create({ email: client.email, token, expiresAt });
-    await sendVerificationEmail(email, token);
+    // Sin esperar el envío: la demora revelaría que la cuenta existe
+    sendVerificationEmail(client.email, token).catch((error) =>
+      console.error("Error al reenviar la verificación:", error)
+    );
 
-    return res.json({ message: "Correo de verificación reenviado con éxito" });
+    return res.json({ message });
   } catch (error) {
     console.error("Error al reenviar correo de verificación:", error);
     return res
@@ -581,34 +651,35 @@ exports.adminUnverifyClient = async (req, res) => {
 
 exports.forgotPassword = async (req, res) => {
   try {
-    const { email, dni } = req.body;
+    const email = String(req.body?.email ?? "").trim();
+    const dni = String(req.body?.dni ?? "").trim();
 
     if (!email || !dni) {
       return res.status(400).json({ message: "Email y DNI son requeridos." });
     }
 
-    const client = await Client.findOne({ where: { email, dni } });
-    if (!client) {
-      return res
-        .status(404)
-        .json({ message: "No se encontró un cliente con esos datos." });
-    }
+    // La misma respuesta exista o no la cuenta
+    const message =
+      "Si los datos coinciden con una cuenta, te enviamos una contraseña temporal a tu correo.";
 
-    // 🔥 Generar y hashear contraseña temporal  
+    // El hash se calcula siempre, para que el tiempo de respuesta sea parecido
     const tempPassword = generateTempPassword();
     const hashed = await bcrypt.hash(tempPassword, 10);
 
-    await client.update({
-      password: hashed,
-      tempPasswordExpires: new Date(Date.now() + 24 * 60 * 60 * 1000),
-    });
+    const client = await Client.findOne({ where: { email, dni } });
+    if (!client) return res.json({ message });
 
-    // 🔥 Enviar correo
-    await sendTemporaryPasswordEmail(client.email, tempPassword);
-
-    return res.json({
-      message: "Se envió una contraseña temporal a tu correo.",
+    await clearTempPasswords(client.email);
+    await EmailVerification.create({
+      email: client.email,
+      token: TEMP_PREFIX + hashed,
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
     });
+    sendTemporaryPasswordEmail(client.email, tempPassword).catch((error) =>
+      console.error("Error al enviar la contraseña temporal:", error)
+    );
+
+    return res.json({ message });
 
   } catch (err) {
     console.error("Error forgotPassword:", err);

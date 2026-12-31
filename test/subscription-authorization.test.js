@@ -76,7 +76,7 @@ describe("actualización por cliente", () => {
     "7. cambiar fechas": { startAt: "2020-01-01", endAt: "2099-01-01", recalcEnd: true },
     "7. cambiar propietario": { clientId: 99 },
     "cambiar plan": { planId: 2 },
-    "mezclar comprobante y estado": { receiptImageUrl: "x", status: "active" },
+    "mezclar comprobante y estado": { receiptImageUrl: "https://x.com/r.png", status: "active" },
   };
 
   for (const [name, body] of Object.entries(attempts)) {
@@ -92,7 +92,7 @@ describe("actualización por cliente", () => {
   }
 
   test("sobre una suscripción ajena responde 404", async () => {
-    const res = await api.call("PUT", "/api/subscriptions/5", "stranger", { receiptImageUrl: "x" });
+    const res = await api.call("PUT", "/api/subscriptions/5", "stranger", { receiptImageUrl: "https://x.com/r.png" });
     assert.equal(res.status, 404);
     untouched();
   });
@@ -103,15 +103,15 @@ describe("actualización por cliente", () => {
       paymentValidated: false,
       duplicationLimit: 4, // compensación administrativa
     });
-    const res = await api.call("PUT", "/api/subscriptions/5", "owner", { receiptImageUrl: "nuevo" });
+    const res = await api.call("PUT", "/api/subscriptions/5", "owner", { receiptImageUrl: "https://x.com/nuevo.png" });
     assert.equal(res.status, 200);
-    assert.equal(sub.receiptImageUrl, "nuevo");
+    assert.equal(sub.receiptImageUrl, "https://x.com/nuevo.png");
     assert.equal(sub.duplicationLimit, 4);
     assert.deepEqual(sub.saves, [{ fields: ["receiptImageUrl"] }]);
   });
 
   test("no cambia el comprobante de una suscripción ya pagada", async () => {
-    const res = await api.call("PUT", "/api/subscriptions/5", "owner", { receiptImageUrl: "x" });
+    const res = await api.call("PUT", "/api/subscriptions/5", "owner", { receiptImageUrl: "https://x.com/r.png" });
     assert.equal(res.status, 409);
     untouched();
   });

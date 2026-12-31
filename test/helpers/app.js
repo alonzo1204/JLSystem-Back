@@ -28,6 +28,8 @@ stubModule("utils/emailHelper", {
   sendRaffleTicketsEmail: async () => true,
   sendEntryQrEmail: async () => true,
   sendSubscriptionBonusEmail: async () => true,
+  sendVerificationEmail: async () => true,
+  sendTemporaryPasswordEmail: async () => true,
 });
 stubModule("services/autoEnroll.service", {
   autoEnrollSubscribersForEvent: async () => {},
@@ -36,6 +38,7 @@ stubModule("services/autoEnroll.service", {
 
 // Las cuentas de prueba están activas salvo que una prueba lo cambie
 stubModule("services/clientStatus.service", { isClientActive: async () => true });
+stubModule("services/adminStatus.service", { isAdminActive: async () => true });
 
 // Cualquier consulta no simulada hace fallar la prueba
 const sequelize = load("db/connection");
@@ -55,6 +58,7 @@ const models = {
   HomeContent: load("models/homeContent"),
   EntryPass: load("models/entryPass"),
   Admin: load("models/admin"),
+  EmailVerification: load("models/emailVerification"),
 };
 
 const raffleController = load("controllers/raffleNumber.controller");
@@ -70,6 +74,8 @@ app.use("/api/entry-passes", load("routes/entrypass.routes"));
 app.use("/api/events", load("routes/event.routes"));
 app.use("/api/home-content", load("routes/homeContent.routes"));
 
+app.use(load("middleware/errorHandler"));
+
 const token = (payload) => jwt.sign(payload, process.env.JWT_SECRET);
 
 const tokens = {
@@ -84,6 +90,7 @@ async function start() {
   const base = `http://127.0.0.1:${server.address().port}`;
 
   return {
+    base,
     close: () => new Promise((resolve) => server.close(resolve)),
     async call(method, url, who, body) {
       const headers = { "Content-Type": "application/json" };
@@ -175,4 +182,5 @@ module.exports = {
   subscription,
   plan,
   inDays,
+  tokens,
 };

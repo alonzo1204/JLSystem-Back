@@ -119,7 +119,7 @@ const sendTemporaryPasswordEmail = async (email, tempPassword) => {
   `;
 
   await transporter.sendMail({
-    from: process.env.MAIL_FROM,
+    from: process.env.MAIL_FROM || `"JL • VozPasala" <${process.env.MAIL_USER}>`,
     to: email,
     subject: "Recuperación de contraseña – JL System",
     html,
@@ -913,8 +913,8 @@ const sendSubscriptionBonusEmail = async ({
       adicionales</strong> para el evento
       <strong>${escapeHtml(eventName)}</strong>.</p>
       ${numbers}
-      <p>Puedes consultar todos tus tickets con tu DNI en
-      <a href="${escapeHtml(siteUrl)}">${escapeHtml(siteUrl)}</a>.</p>
+      <p>Inicia sesión y revisa todos tus tickets en
+      <a href="${escapeHtml(siteUrl)}/profile?tab=tickets">Mi perfil → Tickets</a>.</p>
     `,
   });
 

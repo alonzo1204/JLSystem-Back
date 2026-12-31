@@ -9,7 +9,6 @@ const {
   verifyClientOrAdmin,
   verifyAdmin,
 } = require("../middleware/auth");
-const { lookupLimiter } = require("../middleware/rateLimit");
 const { verifyDniOwner } = require("../middleware/ownership");
 
 
@@ -36,13 +35,6 @@ router.get(
   "/raffle-numbers/export",
   verifyAdmin,
   raffleController.exportSortedRaffleNumbersExcel
-);
-
-// Consultar números por DNI
-router.get(
-  "/by-dni",
-  lookupLimiter,
-  raffleController.getTicketsByDni
 );
 
 // Consultar números por DNI agrupados por evento
@@ -75,7 +67,7 @@ router.post(
 // Consultar resumen del pool
 router.get(
   "/events/:eventId/pool-summary",
-  verifyClientOrAdmin,
+  verifyAdmin,
   raffleController.getRafflePoolSummary
 );
 

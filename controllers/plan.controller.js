@@ -4,11 +4,14 @@ const Subscription = require("../models/subscription");
 const conflict = (code, message) =>
   Object.assign(new Error(message), { status: 409, code });
 
-const fail = (res, err) =>
-  res.status(err.status || 500).json({
-    message: err.message,
-    ...(err.status && { code: err.code }),
-  });
+// Los errores previstos llevan status; de los demás no se envía el detalle
+const fail = (res, err) => {
+  if (err.status) {
+    return res.status(err.status).json({ message: err.message, code: err.code });
+  }
+  console.error("Error en planes:", err);
+  return res.status(500).json({ message: "Error interno" });
+};
 
 // Bloquea el plan: ninguna suscripción nueva puede referirlo entretanto
 async function lockPlan(id, transaction) {
@@ -26,7 +29,7 @@ exports.create = async (req, res) => {
   try {
     const plan = await Plan.create(req.body);
     res.json({ message: "Plan creado", plan });
-  } catch (err) { res.status(500).json({ message: err.message }); }
+  } catch (err) { fail(res, err); }
 };
 
 exports.list = async (req, res) => {
@@ -35,7 +38,7 @@ exports.list = async (req, res) => {
     const where = all ? {} : { isActive: true };
     const plans = await Plan.findAll({ where, order: [["price","ASC"]] });
     res.json(plans);
-  } catch (err) { res.status(500).json({ message: err.message }); }
+  } catch (err) { fail(res, err); }
 };
 
 exports.update = async (req, res) => {
@@ -75,7 +78,7 @@ exports.toggle = async (req, res) => {
     if (!plan) return res.status(404).json({ message: "No encontrado" });
     await plan.update({ isActive: !plan.isActive });
     res.json({ message: "Estado actualizado", isActive: plan.isActive });
-  } catch (err) { res.status(500).json({ message: err.message }); }
+  } catch (err) { fail(res, err); }
 };
 
 exports.delete = async (req, res) => {
@@ -111,7 +114,7 @@ exports.activeList = async (req, res) => {
     });
     res.json(plans);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    fail(res, err);
   }
 };
 
@@ -122,6 +125,6 @@ exports.getById = async (req, res) => {
     if (!plan) return res.status(404).json({ message: "Plan no encontrado" });
     res.json(plan);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    fail(res, err);
   }
 };

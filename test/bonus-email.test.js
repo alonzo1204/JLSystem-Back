@@ -48,7 +48,7 @@ test("informa evento, cantidad, números y cómo consultarlos; escapa el HTML", 
   assert.equal(mail.to, "a@example.com");
   assert.equal(mail.subject, "🎁 Recibiste 2 ticket(s) adicionales - Gran Sorteo");
   assert.match(mail.html, /A-100/);
-  assert.match(mail.html, /con tu DNI/);
+  assert.match(mail.html, /profile\?tab=tickets/);
   assert.doesNotMatch(mail.html, /<b>Ana/);
 });
 

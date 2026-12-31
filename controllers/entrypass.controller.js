@@ -315,14 +315,6 @@ exports.qrSvgLabeled = async (req, res, next) => {
     const pass = await EntryPass.findOne({ where: { code } });
     if (!pass) return res.status(404).send("QR not found");
 
-    // ---------- DEBUG LOGS ----------
-    console.log("[QR] qrSvgLabeled -> code:", code);
-    console.log(
-      "[QR] pass.id/eventId/status:",
-      pass.id,
-      pass.eventId,
-      pass.status
-    );
 
     const rawSvg = await QRCode.toString(pass.code, {
       type: "svg",
@@ -331,8 +323,6 @@ exports.qrSvgLabeled = async (req, res, next) => {
       width: 512, // tamaño “real” del QR
     });
 
-    console.log("[QR] rawSvg.head:", rawSvg.slice(0, 120).replace(/\s+/g, " "));
-    console.log("[QR] rawSvg.tail:", rawSvg.slice(-120).replace(/\s+/g, " "));
 
     const cleaned = rawSvg
       .replace(/^\uFEFF/, "")
@@ -377,7 +367,6 @@ exports.qrSvgLabeled = async (req, res, next) => {
 
     res.set("Content-Type", "image/svg+xml; charset=utf-8");
     res.set("Cache-Control", "no-store");
-    console.log("[QR] wrapper.length:", wrapper.length, "bytes");
     res.status(200).send(wrapper);
   } catch (e) {
     console.error("[QR] qrSvgLabeled ERROR:", e);
@@ -546,71 +535,73 @@ exports.purchaseTicketsPdf = async (req, res, next) => {
 
 // =================== "MIS TICKETS" (DNI-first) ===================
 // GET /api/entry-passes/me
-exports.meList = async (req, res) => {
-  const dni = req.me?.dni || req.query?.dni;
-  if (!dni) return res.status(401).json({ error: "dni requerido" });
+exports.meList = async (req, res, next) => {
+  try {
+    const dni = req.ownDni;
 
-  const eventId = req.query.eventId ? Number(req.query.eventId) : undefined;
-  const status = req.query.status ? String(req.query.status) : undefined;
+    const eventId = req.query.eventId ? Number(req.query.eventId) : undefined;
+    const status = req.query.status ? String(req.query.status) : undefined;
 
-  const passes = await EntryPass.findAll({
-    where: {
-      userDni: dni,
-      ...(eventId ? { eventId } : {}),
-      ...(status ? { status } : {}),
-    },
-    order: [["createdAt", "DESC"]],
-    include: [
-      {
-        model: Event,
-        as: "event",
-        attributes: [
-          "id",
-          "name",
-          "eventCode",
-          "imageUrl",
-          "startDate",
-          "endDate",
-          "price",
-        ],
+    const passes = await EntryPass.findAll({
+      where: {
+        userDni: dni,
+        ...(eventId ? { eventId } : {}),
+        ...(status ? { status } : {}),
       },
-    ],
-  });
+      order: [["createdAt", "DESC"]],
+      include: [
+        {
+          model: Event,
+          as: "event",
+          attributes: [
+            "id",
+            "name",
+            "eventCode",
+            "imageUrl",
+            "startDate",
+            "endDate",
+            "price",
+          ],
+        },
+      ],
+    });
 
-  res.json({
-    data: passes.map((p) => ({
-      id: p.id,
-      eventId: p.eventId,
-      userDni: p.userDni,
-      purchaseId: p.purchaseId,
-      code: p.code,
-      status: p.status,
-      storagePath: p.storagePath,
-      qrUrl: p.qrUrl,
-      createdAt: p.createdAt,
-      usedAt: p.usedAt,
-      event: p.event
-        ? {
-            id: p.event.id,
-            name: p.event.name,
-            eventCode: p.event.eventCode,
-            imageUrl: p.event.imageUrl,
-            startDate: p.event.startDate,
-            endDate: p.event.endDate,
-            price: p.event.price,
-          }
-        : null,
-    })),
-    total: passes.length,
-  });
+    res.json({
+      data: passes.map((p) => ({
+        id: p.id,
+        eventId: p.eventId,
+        userDni: p.userDni,
+        purchaseId: p.purchaseId,
+        code: p.code,
+        status: p.status,
+        storagePath: p.storagePath,
+        qrUrl: p.qrUrl,
+        createdAt: p.createdAt,
+        usedAt: p.usedAt,
+        event: p.event
+          ? {
+              id: p.event.id,
+              name: p.event.name,
+              eventCode: p.event.eventCode,
+              imageUrl: p.event.imageUrl,
+              startDate: p.event.startDate,
+              endDate: p.event.endDate,
+              price: p.event.price,
+            }
+          : null,
+      })),
+      total: passes.length,
+    });
+  } catch (e) {
+    next(e);
+  }
 };
 
 // GET /api/entry-passes/me/:code/qr.svg
 exports.meQrSvg = async (req, res, next) => {
   try {
-    const dni = req.me?.dni || req.query?.dni;
+    const dni = req.ownDni;
     const code = req.params.code;
-    if (!dni) return res.status(401).send("dni requerido");
 
     const pass = await EntryPass.findOne({ where: { code, userDni: dni } });
     if (!pass) return res.status(404).send("Not found");
@@ -652,9 +643,8 @@ exports.meQrSvg = async (req, res, next) => {
 // GET /api/entry-passes/me/:code/ticket.pdf?download=0
 exports.meTicketPdf = async (req, res, next) => {
   try {
-    const dni = req.me?.dni || req.query?.dni;
+    const dni = req.ownDni;
     const code = req.params.code;
-    if (!dni) return res.status(401).send("dni requerido");
 
     const pass = await EntryPass.findOne({ where: { code, userDni: dni } });
     if (!pass) return res.status(404).send("Not found");
@@ -685,8 +675,7 @@ exports.meTicketPdf = async (req, res, next) => {
 // GET /api/entry-passes/me/tickets.pdf?download=0
 exports.meTicketsPdf = async (req, res, next) => {
   try {
-    const dni = req.me?.dni || req.query?.dni;
-    if (!dni) return res.status(401).send("dni requerido");
+    const dni = req.ownDni;
 
     const where = { userDni: dni };
     if (req.query.eventId) where.eventId = Number(req.query.eventId);

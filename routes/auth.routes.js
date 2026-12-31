@@ -2,6 +2,7 @@ const router = require("express").Router();
 const jwt = require("jsonwebtoken");
 const { getJwtSecret } = require("../config/jwt");
 const bcrypt = require("bcrypt");
+const { sessionVersion } = require("../utils/sessionVersion");
 const Admin = require("../models/admin");
 const { loginLimiter } = require("../middleware/rateLimit");
 
@@ -21,7 +22,12 @@ router.post("/login", loginLimiter, async (req, res) => {
     }
 
     const token = jwt.sign(
-      { id: admin.id, role: admin.role, name: admin.name },
+      {
+        id: admin.id,
+        role: admin.role,
+        name: admin.name,
+        pv: sessionVersion(admin.password),
+      },
       getJwtSecret(),
       {
         expiresIn: "24h",

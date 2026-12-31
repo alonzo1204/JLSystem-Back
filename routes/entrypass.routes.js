@@ -6,6 +6,7 @@ const {
   verifyClient,
   verifyClientOrAdmin,
 } = require("../middleware/auth");
+const { loadOwnDni } = require("../middleware/ownership");
 
 /**
  * IMPORTANTE: el orden evita que '/:code/...'
@@ -13,10 +14,10 @@ const {
  */
 
 // ---- Cliente (por transacción = purchaseId)
-router.get("/me", verifyClient, ctrl.meList);
-router.get("/me/tickets.pdf", verifyClient, ctrl.meTicketsPdf);
-router.get("/me/:code/qr.svg", verifyClient, ctrl.meQrSvg);
-router.get("/me/:code/ticket.pdf", verifyClient, ctrl.meTicketPdf);
+router.get("/me", verifyClient, loadOwnDni, ctrl.meList);
+router.get("/me/tickets.pdf", verifyClient, loadOwnDni, ctrl.meTicketsPdf);
+router.get("/me/:code/qr.svg", verifyClient, loadOwnDni, ctrl.meQrSvg);
+router.get("/me/:code/ticket.pdf", verifyClient, loadOwnDni, ctrl.meTicketPdf);
 
 // ---- Admin: generar y setear URL
 router.post("/generate", verifyAdmin, ctrl.generate);

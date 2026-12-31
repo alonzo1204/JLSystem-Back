@@ -3758,15 +3758,21 @@ exports.destroy = async (req, res) => {
 exports.listCanceled = async (req, res) => {
   try {
     const canceledSubs = await Subscription.findAll({
-      where: {
-        status: {
+      // Como texto: "canceled" es un estado antiguo que puede no existir en el
+      // enum de la base, y compararlo directamente haría fallar la consulta
+      where: Subscription.sequelize.where(
+        Subscription.sequelize.cast(
+          Subscription.sequelize.col("Subscription.status"),
+          "text"
+        ),
+        {
           [Op.in]: [
             "canceled",
             "canceled_grace",
             "canceled_expired",
           ],
-        },
-      },
+        }
+      ),
 
       include: [
         {
