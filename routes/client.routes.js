@@ -17,7 +17,7 @@ router.post("/resend-verification", accountLimiter, controller.resendVerificatio
 
 // Rutas protegidas por token del cliente
 router.patch("/profile/:id/deactivate", verifySelfOrAdmin, controller.deactivateSelf);
-router.patch("/profile/:id/reactivate", verifySelfOrAdmin, controller.reactivateSelf);
+router.patch("/profile/:id/reactivate", verifyAdmin, controller.reactivateSelf);
 router.get('/profile/me', verifyClient, controller.getMyProfile); // solo para cliente
 router.get('/profile/:id', verifySelfOrAdmin, controller.getClientProfile); //solo para admin
 router.put("/profile/:id", verifySelfOrAdmin, controller.updateClientProfile);

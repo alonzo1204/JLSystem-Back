@@ -34,6 +34,9 @@ stubModule("services/autoEnroll.service", {
   autoEnrollSubscriberIntoEligibleEvents: async () => {},
 });
 
+// Las cuentas de prueba están activas salvo que una prueba lo cambie
+stubModule("services/clientStatus.service", { isClientActive: async () => true });
+
 // Cualquier consulta no simulada hace fallar la prueba
 const sequelize = load("db/connection");
 const refuse = async () => {

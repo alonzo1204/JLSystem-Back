@@ -136,6 +136,18 @@ exports.loginClient = async (req, res) => {
     if (!client.isActive)
       return res.status(403).json({ message: "Cuenta desactivada, contacta con soporte" });
 
+    // Solo tiene fecha mientras se usa la contraseña temporal enviada por correo
+    if (
+      client.tempPasswordExpires &&
+      new Date(client.tempPasswordExpires) <= new Date()
+    ) {
+      return res.status(401).json({
+        message:
+          "Tu contraseña temporal venció. Solicita una nueva desde «Olvidé mi contraseña».",
+        code: "TEMP_PASSWORD_EXPIRED",
+      });
+    }
+
     const token = jwt.sign(
       { id: client.id, email: client.email, role: "client" },
       getJwtSecret(),

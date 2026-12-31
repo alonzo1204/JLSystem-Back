@@ -72,7 +72,7 @@ describe("tokens y roles", () => {
   });
   after(() => api.close());
 
-  function run(middleware, authorization) {
+  async function run(middleware, authorization) {
     const req = { headers: authorization ? { authorization } : {} };
     const result = { status: 200, next: false, req };
     const res = {
@@ -84,34 +84,36 @@ describe("tokens y roles", () => {
         return this;
       },
     };
-    middleware(req, res, () => (result.next = true));
+    await middleware(req, res, () => (result.next = true));
+    // Los middleware de rol esperan a verifyToken
+    await new Promise(setImmediate);
     return result;
   }
 
   const bearer = (payload, secret = TEST_SECRET, options) =>
     `Bearer ${jwt.sign(payload, secret, options)}`;
 
-  test("acepta un token firmado como antes (HS256, 24h)", () => {
-    const result = run(verifyToken, bearer({ id: 10, role: "client" }, TEST_SECRET, { expiresIn: "24h" }));
+  test("acepta un token firmado como antes (HS256, 24h)", async () => {
+    const result = await run(verifyToken, bearer({ id: 10, role: "client" }, TEST_SECRET, { expiresIn: "24h" }));
     assert.equal(result.next, true);
     assert.equal(result.req.user.id, 10);
   });
 
-  test("rechaza ausente, mal formado, de otro secreto y vencido", () => {
-    assert.equal(run(verifyToken).status, 401);
-    assert.equal(run(verifyToken, "Bearer basura").status, 401);
-    assert.equal(run(verifyToken, bearer({ role: "admin" }, "dev_secret_change_me")).status, 401);
-    assert.equal(run(verifyToken, bearer({ role: "admin" }, TEST_SECRET, { expiresIn: -10 })).status, 401);
+  test("rechaza ausente, mal formado, de otro secreto y vencido", async () => {
+    assert.equal((await run(verifyToken)).status, 401);
+    assert.equal((await run(verifyToken, "Bearer basura")).status, 401);
+    assert.equal((await run(verifyToken, bearer({ role: "admin" }, "dev_secret_change_me"))).status, 401);
+    assert.equal((await run(verifyToken, bearer({ role: "admin" }, TEST_SECRET, { expiresIn: -10 }))).status, 401);
   });
 
-  test("separa los roles", () => {
-    assert.equal(run(verifyAdmin, bearer({ id: 1, role: "admin" })).next, true);
-    assert.equal(run(verifyAdmin, bearer({ id: 10, role: "client" })).status, 403);
-    assert.equal(run(verifyClient, bearer({ id: 1, role: "admin" })).status, 403);
+  test("separa los roles", async () => {
+    assert.equal((await run(verifyAdmin, bearer({ id: 1, role: "admin" }))).next, true);
+    assert.equal((await run(verifyAdmin, bearer({ id: 10, role: "client" }))).status, 403);
+    assert.equal((await run(verifyClient, bearer({ id: 1, role: "admin" }))).status, 403);
   });
 
-  test("en rutas públicas un token inválido queda como anónimo", () => {
-    const result = run(optionalAuth, bearer({ role: "admin" }, "dev_secret_change_me"));
+  test("en rutas públicas un token inválido queda como anónimo", async () => {
+    const result = await run(optionalAuth, bearer({ role: "admin" }, "dev_secret_change_me"));
     assert.equal(result.next, true);
     assert.equal(result.req.user, undefined);
   });

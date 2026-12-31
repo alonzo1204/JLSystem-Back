@@ -49,6 +49,19 @@ test("el listado de compradores es solo del administrador", async () => {
   assert.equal((await api.call("GET", url, "owner")).status, 403);
 });
 
+test("la contraseña temporal deja de servir al vencer", async () => {
+  const password = await bcrypt.hash("temporal1", 4);
+  const login = (tempPasswordExpires) => {
+    mock.method(Client, "findOne", async () => ({
+      id: 10, password, isVerified: true, isActive: true, tempPasswordExpires,
+    }));
+    return api.call("POST", "/api/clients/login", null, { email: "a@x.com", password: "temporal1" });
+  };
+  assert.equal((await login(new Date(Date.now() - 1000))).body.code, "TEMP_PASSWORD_EXPIRED");
+  assert.equal((await login(new Date(Date.now() + 60000))).status, 200);
+  assert.equal((await login(null)).status, 200);
+});
+
 test("el login responde igual si falla el correo o la contraseña, y se limita", async () => {
   const password = await bcrypt.hash("correcta", 4);
   for (const [model, url] of [
@@ -70,4 +83,12 @@ test("el login responde igual si falla el correo o la contraseña, y se limita",
     last = await api.call("POST", "/api/auth/login", null, { email: "a@x.com", password: "x" });
   }
   assert.equal(last.status, 429);
+});
+
+test("una cuenta desactivada pierde el acceso y no se reactiva sola", async () => {
+  const status = require("../services/clientStatus.service");
+  assert.equal((await api.call("PATCH", "/api/clients/profile/10/reactivate", "owner")).status, 403);
+  mock.method(status, "isClientActive", async () => false);
+  assert.equal((await api.call("GET", "/api/clients/participation/12345678", "owner")).status, 401);
+  assert.equal((await api.call("GET", "/api/clients/participation/12345678", "admin")).status, 200);
 });

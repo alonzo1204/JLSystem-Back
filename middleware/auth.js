@@ -1,21 +1,33 @@
 const jwt = require("jsonwebtoken");
 const { getJwtSecret } = require("../config/jwt");
+const clientStatus = require("../services/clientStatus.service");
 
 /* --- helpers --- */
 const getToken = (req) => (req.headers.authorization || "").split(" ")[1];
 
 /* Decodifica y adjunta req.user = { id, role, ... } */
-const verifyToken = (req, res, next) => {
+const verifyToken = async (req, res, next) => {
   const token = getToken(req);
   if (!token) return res.status(401).json({ message: "Token requerido" });
 
   try {
     const payload = jwt.verify(token, getJwtSecret()); // { id, role, ... }
     req.user = payload;
-    return next();
   } catch (e) {
     return res.status(401).json({ message: "Token inválido" });
   }
+
+  try {
+    if (
+      req.user.role === "client" &&
+      !(await clientStatus.isClientActive(req.user.id))
+    ) {
+      return res.status(401).json({ message: "Cuenta desactivada" });
+    }
+  } catch (e) {
+    return next(e);
+  }
+  return next();
 };
 
 /* Rutas públicas: adjunta req.user si el token es válido; nunca rechaza */
