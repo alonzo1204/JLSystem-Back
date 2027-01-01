@@ -15,12 +15,15 @@ const { test, describe, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const jwt = require("jsonwebtoken");
 
-const { Client, Vehicle, VehicleSubmission } = h.models;
+const { Client, Vehicle, VehicleSubmission, VehicleSellerDeclaration } = h.models;
+const { SELLER_DECLARATION } = h.load("utils/sellerDeclaration");
 const migration = h.load("migrations/20261231030000-create-vehicle-submissions.js");
+const declarationMigration = h.load("migrations/20261231040000-create-vehicle-seller-declarations.js");
 const URL = "/api/vehicle-submissions";
 const photo = (n) =>
   `https://firebasestorage.googleapis.com/v0/b/jl-test.firebasestorage.app/o/public%2Fused-vehicles%2Fm${n}.webp?alt=media&token=ab-${n}`;
 const valid = {
+  declarationVersion: SELLER_DECLARATION.version,
   name: "Ana Prueba Soto", phone: "987 654 321", brand: "YAMAHA", model: "MT-07", year: 2021,
   mileage: 12000, price: 28500.5, ownerCount: 1, district: "Lima - Lima - Comas",
   paymentMethod: "Transferencia", lastMaintenance: "2026-01-10", soat: true,
@@ -81,6 +84,40 @@ describe("motos de clientes", { skip: !h.enabled && "requiere TEST_PG_PORT" }, (
     const [mine] = (await asAna("GET", "/mine")).body;
     assert.equal(mine.isPublished, true);
     assert.equal(mine.reviewedByAdminId, undefined);
+  });
+
+  test("sin el compromiso vigente no se recibe el anuncio", async () => {
+    for (const declarationVersion of [undefined, null, true, "", "2020.01.01"]) {
+      const res = await asAna("POST", "", { ...valid, declarationVersion });
+      assert.equal(res.status, 400);
+      assert.match(res.body.message, /compromiso/);
+    }
+    assert.equal(await VehicleSubmission.count(), 0);
+    assert.equal(await VehicleSellerDeclaration.count(), 0);
+
+    const { id } = await send();
+    assert.equal((await asAna("PUT", `/${id}`, { ...valid, declarationVersion: undefined })).status, 400);
+  });
+
+  test("guarda como prueba cada compromiso y lo que se declaró", async () => {
+    const { id } = await send();
+    await asAna("PUT", `/${id}`, { ...valid, price: 20000 });
+    const proofs = await VehicleSellerDeclaration.findAll({ order: [["revision", "ASC"]] });
+    assert.deepEqual(proofs.map((p) => [p.revision, p.listing.price]), [[1, 28500.5], [2, 20000]]);
+    assert.equal(proofs[0].clientDocument, ana.dni);
+    assert.equal(proofs[0].listing.phone, "987654321");
+    assert.ok(proofs[0].ip);
+    for (const point of SELLER_DECLARATION.points) assert.ok(proofs[0].text.includes(point));
+
+    const [row] = (await admin("GET", "?status=PENDING")).body;
+    assert.equal(row.declaration.revision, 2);
+    const [mine] = (await asAna("GET", "/mine")).body;
+    assert.equal(mine.declaration, undefined);
+
+    // La prueba sobrevive a la cuenta
+    await Client.destroy({ where: { id: ana.id } });
+    assert.equal(await VehicleSubmission.count(), 0);
+    assert.equal(await VehicleSellerDeclaration.count(), 2);
   });
 
   test("dos aprobaciones a la vez publican una sola moto", async () => {
@@ -198,6 +235,16 @@ describe("motos de clientes", { skip: !h.enabled && "requiere TEST_PG_PORT" }, (
     await admin("POST", `/${id}/approve`, { revision: 1 });
     assert.equal((await publicList())[0].brand, "Royal Enfield");
     assert.deepEqual((await asAna("GET", "/brands")).body.brands, ["Honda", "Royal Enfield", "Yamaha"]);
+  });
+
+  test("la tabla de compromisos también coincide con su migración", async () => {
+    const qi = h.sequelize.getQueryInterface();
+    const synced = await qi.describeTable("VehicleSellerDeclarations");
+    await qi.dropTable("VehicleSellerDeclarations");
+    await declarationMigration.up(qi);
+    await declarationMigration.up(qi);
+    assert.deepEqual(await qi.describeTable("VehicleSellerDeclarations"), synced);
+    await send();
   });
 
   test("la migración crea la misma tabla que el modelo y se puede repetir", async () => {

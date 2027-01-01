@@ -9,6 +9,7 @@ router.param("id", controller.parseId);
 // El vendedor, siempre sobre sus propios anuncios
 router.get("/mine", verifyClient, controller.listMine);
 router.get("/brands", verifyClient, controller.listBrands);
+router.get("/declaration", controller.declaration);
 router.post("/", submissionLimiter, verifyClient, controller.create);
 router.post("/mine/seen", verifyClient, controller.markSeen);
 router.put("/:id", submissionLimiter, verifyClient, controller.update);

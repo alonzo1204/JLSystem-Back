@@ -1,6 +1,8 @@
 const Vehicle = require("../models/vehicle");
 const Client = require("../models/client");
 const VehicleSubmission = require("../models/vehicleSubmission");
+const VehicleSellerDeclaration = require("../models/vehicleSellerDeclaration");
+const { SELLER_DECLARATION, declarationText } = require("../utils/sellerDeclaration");
 const BrandService = require("./brand.service");
 const email = require("../utils/emailHelper");
 
@@ -72,16 +74,39 @@ async function assertPendingRoom(clientId, t) {
   }
 }
 
-const create = (clientId, values) =>
+/** Guarda el compromiso junto con el anuncio: o quedan los dos o ninguno */
+async function recordDeclaration(submission, values, origin, t) {
+  const client = await Client.findByPk(submission.clientId, {
+    attributes: ["dni", "firstName", "lastName"],
+    transaction: t,
+  });
+  await VehicleSellerDeclaration.create(
+    {
+      submissionId: submission.id,
+      revision: submission.revision,
+      clientId: submission.clientId,
+      clientDocument: client?.dni ?? null,
+      clientName: [client?.firstName, client?.lastName].filter(Boolean).join(" ").slice(0, 200) || null,
+      version: SELLER_DECLARATION.version,
+      text: declarationText(),
+      listing: values,
+      ip: origin.ip?.slice(0, 64) ?? null,
+      userAgent: origin.userAgent?.slice(0, 300) ?? null,
+    },
+    { transaction: t }
+  );
+}
+
+const create = (clientId, values, origin) =>
   transaction(async (t) => {
     await assertPendingRoom(clientId, t);
-    return toClient(
-      await VehicleSubmission.create({ ...values, clientId }, { transaction: t })
-    );
+    const submission = await VehicleSubmission.create({ ...values, clientId }, { transaction: t });
+    await recordDeclaration(submission, values, origin, t);
+    return toClient(submission);
   });
 
 /** Corrige un anuncio en revisión o rechazado, que vuelve a la cola */
-const update = (clientId, id, values) =>
+const update = (clientId, id, values, origin) =>
   transaction(async (t) => {
     // Mismo orden de bloqueo que create(): primero el cliente
     const current = await VehicleSubmission.findOne({ where: { id, clientId }, transaction: t });
@@ -103,6 +128,7 @@ const update = (clientId, id, values) =>
       },
       { transaction: t }
     );
+    await recordDeclaration(submission, values, origin, t);
     return toClient(submission);
   });
 
@@ -135,8 +161,8 @@ const markSeen = (clientId) =>
 const CLIENT_FIELDS = ["id", "firstName", "lastName", "email", "phone", "dni"];
 
 /** Por aprobar primero la más antigua; las demás, la última resuelta */
-const listForAdmin = (status) =>
-  VehicleSubmission.findAll({
+async function listForAdmin(status) {
+  const rows = await VehicleSubmission.findAll({
     where: { status },
     include: [
       { model: Client, as: "client", attributes: CLIENT_FIELDS },
@@ -144,6 +170,17 @@ const listForAdmin = (status) =>
     ],
     order: status === "PENDING" ? [["id", "ASC"]] : [["reviewedAt", "DESC"], ["id", "DESC"]],
   });
+  const declarations = await VehicleSellerDeclaration.findAll({
+    where: { submissionId: rows.map((row) => row.id) },
+    attributes: ["submissionId", "revision", "version", "ip", "createdAt"],
+  });
+  return rows.map((row) => ({
+    ...row.toJSON(),
+    // Vacío en los anuncios enviados antes de que se pidiera el compromiso
+    declaration:
+      declarations.find((d) => d.submissionId === row.id && d.revision === row.revision) ?? null,
+  }));
+}
 
 async function countByStatus() {
   const rows = await VehicleSubmission.count({ group: ["status"] });

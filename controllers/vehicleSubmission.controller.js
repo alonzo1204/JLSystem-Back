@@ -1,5 +1,6 @@
 const service = require("../services/vehicleSubmission.service");
 const BrandService = require("../services/brand.service");
+const { SELLER_DECLARATION } = require("../utils/sellerDeclaration");
 const { validateSubmission } = require("../validators/vehicleSubmission.validator");
 
 const STATUSES = ["PENDING", "APPROVED", "REJECTED"];
@@ -28,7 +29,17 @@ exports.parseId = (req, res, next, value) => {
   return next();
 };
 
+/** Sin el compromiso vigente no se recibe el anuncio, aunque se salten el formulario */
+const declarationError = (body) =>
+  body?.declarationVersion === SELLER_DECLARATION.version
+    ? null
+    : "Falta aceptar el compromiso de veracidad vigente. Recarga la página, léelo y márcalo para enviar tu moto.";
+
+const originOf = (req) => ({ ip: req.ip, userAgent: req.get("user-agent") });
+
 // ---------- cliente ----------
+
+exports.declaration = (_req, res) => res.json(SELLER_DECLARATION);
 
 exports.listBrands = handle(async (_req, res) => {
   res.json({ brands: BrandService.getBrands() });
@@ -41,13 +52,17 @@ exports.listMine = handle(async (req, res) => {
 exports.create = handle(async (req, res) => {
   const { value, error } = validateSubmission(req.body, BrandService.getBrands());
   if (error) return badRequest(res, error);
-  return res.status(201).json(await service.create(req.user.id, value));
+  const pending = declarationError(req.body);
+  if (pending) return badRequest(res, pending);
+  return res.status(201).json(await service.create(req.user.id, value, originOf(req)));
 });
 
 exports.update = handle(async (req, res) => {
   const { value, error } = validateSubmission(req.body, BrandService.getBrands());
   if (error) return badRequest(res, error);
-  return res.json(await service.update(req.user.id, req.submissionId, value));
+  const pending = declarationError(req.body);
+  if (pending) return badRequest(res, pending);
+  return res.json(await service.update(req.user.id, req.submissionId, value, originOf(req)));
 });
 
 exports.withdraw = handle(async (req, res) => {

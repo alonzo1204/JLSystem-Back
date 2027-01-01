@@ -83,6 +83,7 @@ const models = {
   ClientIdentity: load("models/clientIdentity"),
   Vehicle: load("models/vehicle"),
   VehicleSubmission: load("models/vehicleSubmission"),
+  VehicleSellerDeclaration: load("models/vehicleSellerDeclaration"),
   DniVerification: load("models/clientDniVerification"),
 };
 
