@@ -40,6 +40,7 @@ const raffleEmails = [];
 const vehicleEmails = [];
 stubModule("utils/emailHelper", {
   sendSubscriptionEmail: async () => true,
+  sendSubscriptionActivatedEmail: async () => true,
   sendCancellationEmail: async () => true,
   sendRaffleTicketsEmail: async (data) => {
     raffleEmails.push(data);

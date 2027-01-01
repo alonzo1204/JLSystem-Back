@@ -96,6 +96,7 @@ app.listen(PORT, async () => {
 
     require("./services/subscriptionBenefitQueue.service").startWorker();
     require("./services/benefitNotification.service").startNotificationWorker();
+    require("./services/emailQueue.service").startRecoveryWorker();
 
     await notificationSequelize.sync();
     console.log("✅ Base de notificaciones sincronizada");

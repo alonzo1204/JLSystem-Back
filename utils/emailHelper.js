@@ -73,6 +73,27 @@ const sendSubscriptionEmail = async (client, plan, subscription) => {
   await transporter.sendMail(mailOptions);
 };
 
+// El pago fue validado. Una renovación puede empezar más adelante.
+const sendSubscriptionActivatedEmail = async (client, plan, subscription) => {
+  const starts =
+    new Date(subscription.startAt) > new Date()
+      ? "quedó confirmada y empezará en la fecha de inicio"
+      : "ya está activa";
+
+  await transporter.sendMail({
+    from: `"JL • VozPasala" <${process.env.MAIL_USER}>`,
+    to: client.email,
+    subject: `Validamos tu pago: ${String(plan.name).replace(/[\r\n]+/g, " ")}`,
+    html: `
+      <h2>¡Hola ${escapeHtml(client.firstName)} ${escapeHtml(client.lastName)}!</h2>
+      <p>Validamos tu pago. Tu suscripción al plan <strong>${escapeHtml(plan.name)}</strong> ${starts}.</p>
+      <p><b>Fecha de inicio:</b> ${formatDate(subscription.startAt)}</p>
+      <p><b>Fecha de fin:</b> ${formatDate(subscription.endAt)}</p>
+      <p>Revisa los detalles en <a href="${process.env.FRONTEND_URL}/profile">Mi Perfil</a>.</p>
+    `,
+  });
+};
+
 const sendCancellationEmail = async (client, plan, subscription) => {
   const mailOptions = {
     from: `"JL • VozPasala" <${process.env.MAIL_USER}>`,
@@ -983,6 +1004,7 @@ module.exports = {
   sendSubscriptionBonusEmail,
   sendVerificationEmail,
   sendSubscriptionEmail,
+  sendSubscriptionActivatedEmail,
   sendCancellationEmail,
   sendTemporaryPasswordEmail,
   sendEntryQrEmail,

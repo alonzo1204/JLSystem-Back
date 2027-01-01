@@ -32,6 +32,7 @@ const {
 } = require("../services/autoEnroll.service");
 const {
   sendSubscriptionEmail,
+  sendSubscriptionActivatedEmail,
   sendCancellationEmail,
 } = require("../utils/emailHelper");
 
@@ -4493,6 +4494,21 @@ exports.validatePayment = async (
           ],
         }
       );
+
+
+    // Sin esperar el envío: la activación ya quedó guardada
+    if (sub.client?.email) {
+      sendSubscriptionActivatedEmail(
+        sub.client,
+        sub.plan,
+        sub
+      ).catch((mailErr) =>
+        console.error(
+          "La suscripción se activó, pero falló el correo:",
+          mailErr
+        )
+      );
+    }
 
 
     // ==================================================

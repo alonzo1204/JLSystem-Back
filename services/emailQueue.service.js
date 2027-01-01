@@ -1,6 +1,14 @@
 const CampaignStorageService = require("./campaignStorage.service");
 const CampaignLoggerService = require("./campaignLogger.service");
+const crypto = require("node:crypto");
+const { Op } = require("sequelize");
+const EmailCampaign = require("../models/emailCampaign");
 const { sendRaffleTicketsEmail } = require("../utils/emailHelper");
+
+const HEARTBEAT_MS = 15 * 1000;
+// Sin señal durante este tiempo, el proceso que enviaba ya no existe
+const STALE_MS = 60 * 1000;
+const RECOVERY_MS = 30 * 1000;
 
 class EmailQueueService {
     constructor() {
@@ -18,6 +26,63 @@ class EmailQueueService {
     static queue = [];
 
     static currentIndex = 0;
+
+    // Envío en curso: { id, token } de su fila. Un bucle anterior que despierte
+    // después de cancelar y reiniciar ve que ya no es el suyo y termina.
+    static run = null;
+
+    // Bucle activo: tras cancelar tarda un momento en terminar
+    static loop = null;
+
+    /**
+     * Guarda el avance. Devuelve false si otro proceso tomó la campaña.
+     * Una falla de la base no detiene el envío.
+     */
+    static async persist(run, values = {}) {
+        try {
+            const [rows] = await EmailCampaign.update(
+                { heartbeatAt: new Date(), ...values },
+                { where: { id: run.id, ownerToken: run.token, status: "RUNNING" } }
+            );
+            return rows === 1;
+        } catch (error) {
+            console.error("[CAMPAÑA] No se guardó el avance:", error.message);
+            return true;
+        }
+    }
+
+    /**
+     * Continúa la campaña que dejó a medias un proceso que ya no responde.
+     * Si se cortó durante un envío, solo esa persona puede recibirlo dos veces.
+     */
+    static async recover(now = new Date()) {
+        if (this.running || this.loop) return false;
+
+        const stale = {
+            status: "RUNNING",
+            heartbeatAt: { [Op.lt]: new Date(now.getTime() - STALE_MS) }
+        };
+        const row = await EmailCampaign.findOne({ where: stale, order: [["id", "ASC"]] });
+        if (!row) return false;
+
+        const token = crypto.randomUUID();
+        const [claimed] = await EmailCampaign.update(
+            { ownerToken: token, heartbeatAt: new Date() },
+            { where: { ...stale, id: row.id, ownerToken: row.ownerToken } }
+        );
+        if (!claimed || this.running || this.loop) return false;
+
+        this.launch(row, { id: row.id, token });
+        return true;
+    }
+
+    static startRecoveryWorker() {
+        return setInterval(() => {
+            this.recover().catch((error) =>
+                console.error("[CAMPAÑA] No se pudo retomar:", error.message)
+            );
+        }, RECOVERY_MS);
+    }
 
     /**
      * Espera
@@ -161,12 +226,44 @@ class EmailQueueService {
             throw new Error("Ya existe una campaña ejecutándose.");
         }
 
+        // Reserva el turno antes de esperar a la base
         this.running = true;
-        this.paused = false;
-        this.cancelled = false;
-        this.queue = [...users];
 
-        this.currentIndex = 0;
+        let row;
+        try {
+            await this.loop;
+            if (await EmailCampaign.count({ where: { status: "RUNNING" } })) {
+                throw new Error(
+                    "Hay una campaña interrumpida que se retomará en unos minutos."
+                );
+            }
+            row = await EmailCampaign.create({
+                eventId: event.id,
+                eventName: event.name,
+                queue: users,
+                ownerToken: crypto.randomUUID(),
+                heartbeatAt: new Date()
+            });
+        } catch (error) {
+            this.running = false;
+            throw error;
+        }
+
+        return this.launch(row, { id: row.id, token: row.ownerToken });
+    }
+
+    /** Pone en marcha la cola de una fila, desde el principio o donde quedó */
+    static launch(row, run) {
+        const event = { id: row.eventId, name: row.eventName };
+        const users = row.queue;
+
+        this.run = run;
+        this.running = true;
+        this.paused = row.paused;
+        this.cancelled = false;
+        this.queue = users;
+
+        this.currentIndex = row.position;
 
         this.campaign = CampaignStorageService.createCampaign(event);
         this.campaign.event = {
@@ -179,7 +276,12 @@ class EmailQueueService {
 
         this.campaign.totalUsers = users.length;
 
-        this.campaign.pending = users.length;
+        this.campaign.processed = row.position;
+        this.campaign.sent = row.sent;
+        this.campaign.failed = row.failed;
+        this.campaign.paused = row.paused;
+
+        this.campaign.pending = users.length - row.position;
 
         this.campaign.startedAt = new Date();
 
@@ -189,7 +291,7 @@ class EmailQueueService {
 
         CampaignLoggerService.system(
             this.campaign,
-            "Campaña iniciada.",
+            row.position || row.paused ? "Campaña retomada." : "Campaña iniciada.",
             {
                 event: event.name,
                 eventId: event.id,
@@ -204,9 +306,13 @@ class EmailQueueService {
             "Iniciando procesamiento de la cola de correos."
         );
 
-        const campaign = this.campaign;
-
-        this.processQueue();
+        this.loop = this.processQueue(run)
+            .catch((error) =>
+                console.error("[CAMPAÑA] Envío interrumpido:", error)
+            )
+            .finally(() => {
+                this.loop = null;
+            });
 
         return this.campaign;
     }
@@ -257,6 +363,7 @@ class EmailQueueService {
 
         this.paused = true;
         this.campaign.paused = true;
+        if (this.run) this.persist(this.run, { paused: true });
 
         CampaignLoggerService.warning(
             this.campaign,
@@ -274,6 +381,7 @@ class EmailQueueService {
 
         this.paused = false;
         this.campaign.paused = false;
+        if (this.run) this.persist(this.run, { paused: false });
 
         CampaignLoggerService.info(
             this.campaign,
@@ -287,10 +395,14 @@ class EmailQueueService {
      * Cancelar campaña
      */
     static cancel() {
-        if (!this.campaign) return;
+        if (!this.campaign || !this.run) return;
 
+        const run = this.run;
+        this.run = null;
         this.cancelled = true;
+        this.paused = false;
         this.running = false;
+        this.campaign.paused = false;
 
         this.campaign.cancelled = true;
         this.campaign.status = "CANCELLED";
@@ -301,6 +413,8 @@ class EmailQueueService {
         );
 
         CampaignStorageService.saveCampaign(this.campaign);
+
+        return this.persist(run, { status: "CANCELLED", queue: [] });
     }
 
     /**
@@ -310,6 +424,7 @@ class EmailQueueService {
 
         if (!this.campaign) return;
 
+        this.run = null;
         this.running = false;
         this.paused = false;
         this.cancelled = false;
@@ -363,64 +478,74 @@ class EmailQueueService {
     /**
  * Procesar toda la cola
  */
-    static async processQueue() {
+    static async processQueue(run) {
 
-        // CampaignLoggerService.info(
+        const heartbeat = setInterval(() => this.persist(run), HEARTBEAT_MS);
 
-        //     this.campaign,
+        try {
 
-        //     "Iniciando procesamiento de usuarios..."
+            while (this.currentIndex < this.queue.length) {
 
-        // );
+                while (this.paused && this.run === run) {
 
-        while (
+                    await this.sleep(1000);
 
-            this.currentIndex < this.queue.length
+                }
 
-        ) {
+                if (this.run !== run) return;
 
-            if (this.cancelled) {
+                // Otro proceso la tomó: aquí ya no se envía nada más
+                if (!(await this.persist(run))) {
 
-                CampaignLoggerService.warning(
+                    if (this.run === run) {
 
-                    this.campaign,
+                        this.run = null;
+                        this.running = false;
 
-                    "Campaña cancelada por el usuario."
+                    }
 
+                    return;
+
+                }
+
+                if (this.run !== run) return;
+
+                const campaign = this.campaign;
+
+                CampaignLoggerService.info(
+                    campaign,
+                    `Procesando usuario ${this.currentIndex + 1} de ${this.queue.length}.`,
+                    {
+                        position: this.currentIndex + 1,
+                        total: this.queue.length
+                    }
                 );
 
-                break;
+                await this.processUser(this.queue[this.currentIndex]);
+
+                if (this.run !== run) return;
+
+                this.currentIndex++;
+
+                await this.persist(run, {
+                    position: this.currentIndex,
+                    sent: campaign.sent,
+                    failed: campaign.failed
+                });
+
+                await this.sleep(this.getDelay());
 
             }
 
-            while (this.paused) {
+            if (this.run !== run) return;
 
-                await this.sleep(1000);
+            await this.persist(run, { status: "FINISHED", queue: [] });
 
-            }
+            if (this.run === run) this.finish();
 
-            const user =
+        } finally {
 
-                this.queue[this.currentIndex];
-
-            CampaignLoggerService.info(
-                this.campaign,
-                `Procesando usuario ${this.currentIndex + 1} de ${this.queue.length}.`,
-                {
-                    position: this.currentIndex + 1,
-                    total: this.queue.length
-                }
-            );
-
-            await this.processUser(user);
-
-            this.currentIndex++;
-
-        }
-
-        if (!this.cancelled) {
-
-            this.finish();
+            clearInterval(heartbeat);
 
         }
 
@@ -729,8 +854,6 @@ class EmailQueueService {
             );
 
         }
-
-        await this.sleep(this.getDelay());
 
     }
 
