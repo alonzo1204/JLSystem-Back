@@ -921,7 +921,59 @@ const sendSubscriptionBonusEmail = async ({
   return true;
 };
 
+/* ---------- Motos de clientes ---------- */
+
+const MY_VEHICLES_PATH = "/profile?tab=motos";
+
+const sendVehicleReviewEmail = async ({ email, subject, title, body, cta }) => {
+  const siteUrl = process.env.FRONTEND_URL || "https://jlvozpasala.com";
+
+  await transporter.sendMail({
+    from: `"JL • VozPasala" <${process.env.MAIL_USER}>`,
+    to: email,
+    subject: subject.replace(/[\r\n]+/g, " "),
+    html: `
+      <div style="max-width:560px;margin:0 auto;font-family:Arial,sans-serif;color:#1c1c22;line-height:1.55;">
+        <h2 style="margin:0 0 16px;color:#a30309;">${title}</h2>
+        ${body}
+        <p style="margin:28px 0;">
+          <a href="${escapeHtml(siteUrl + MY_VEHICLES_PATH)}"
+             style="display:inline-block;padding:13px 24px;border-radius:8px;background:#d00a11;color:#ffffff;font-weight:bold;text-decoration:none;">${cta}</a>
+        </p>
+      </div>
+    `,
+  });
+
+  return true;
+};
+
+const sendVehicleApprovedEmail = ({ email, firstName, vehicle }) =>
+  sendVehicleReviewEmail({
+    email,
+    subject: `Tu ${vehicle} ya está publicada en JL`,
+    title: `¡${escapeHtml(firstName)}, tu moto ya está en venta!`,
+    body: `
+      <p>Aprobamos tu anuncio de <strong>${escapeHtml(vehicle)}</strong> y ya se ve en la
+      sección de motos seminuevas.</p>
+      <p>Cuando la vendas, retira el anuncio desde tu perfil.</p>`,
+    cta: "Ver mi anuncio",
+  });
+
+const sendVehicleRejectedEmail = ({ email, firstName, vehicle, reason }) =>
+  sendVehicleReviewEmail({
+    email,
+    subject: `Tu anuncio de ${vehicle} necesita cambios`,
+    title: `Hola, ${escapeHtml(firstName)}`,
+    body: `
+      <p>Revisamos tu anuncio de <strong>${escapeHtml(vehicle)}</strong> y por ahora no lo publicamos.</p>
+      <p style="padding:14px 16px;border-left:4px solid #d00a11;background:#f6f6f8;white-space:pre-line;">${escapeHtml(reason)}</p>
+      <p>Puedes corregirlo y enviarlo de nuevo desde tu perfil.</p>`,
+    cta: "Corregir mi anuncio",
+  });
+
 module.exports = {
+  sendVehicleApprovedEmail,
+  sendVehicleRejectedEmail,
   sendSubscriptionBonusEmail,
   sendVerificationEmail,
   sendSubscriptionEmail,

@@ -31,6 +31,8 @@ module.exports = {
   purchaseLimiter: limiter(10 * MINUTE, 60, {
     skip: (req) => req.user?.role === "admin",
   }),
+  // Anuncios de motos enviados o corregidos por clientes
+  submissionLimiter: limiter(60 * MINUTE, 30),
   // Tope general por IP para toda la API
   globalLimiter: limiter(MINUTE, 600),
 };

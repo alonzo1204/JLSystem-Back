@@ -36,6 +36,8 @@ function stubModule(file, exports) {
 }
 // Correos de números de compra "enviados" (nada sale del proceso)
 const raffleEmails = [];
+// Avisos al vendedor de una moto: [aprobada o rechazada, datos]
+const vehicleEmails = [];
 stubModule("utils/emailHelper", {
   sendSubscriptionEmail: async () => true,
   sendCancellationEmail: async () => true,
@@ -43,6 +45,8 @@ stubModule("utils/emailHelper", {
     raffleEmails.push(data);
     return true;
   },
+  sendVehicleApprovedEmail: async (data) => vehicleEmails.push(["APPROVED", data]),
+  sendVehicleRejectedEmail: async (data) => vehicleEmails.push(["REJECTED", data]),
   sendEntryQrEmail: async () => true,
   sendSubscriptionBonusEmail: async () => true,
   sendVerificationEmail: async () => true,
@@ -77,6 +81,8 @@ const models = {
   EntryPass: load("models/entryPass"),
   EmailVerification: load("models/emailVerification"),
   ClientIdentity: load("models/clientIdentity"),
+  Vehicle: load("models/vehicle"),
+  VehicleSubmission: load("models/vehicleSubmission"),
   DniVerification: load("models/clientDniVerification"),
 };
 
@@ -96,6 +102,8 @@ app.use("/api/clients", load("routes/client.routes"));
 app.use("/api/plans", load("routes/plan.routes"));
 app.use("/api/entry-passes", load("routes/entrypass.routes"));
 app.use("/api/campaign", load("routes/campaign.routes"));
+app.use("/api/vehicles", load("routes/vehicle.routes"));
+app.use("/api/vehicle-submissions", load("routes/vehicleSubmission.routes"));
 app.use("/api/raffle-numbers", load("routes/raffle.routes"));
 app.use(load("middleware/errorHandler"));
 
@@ -133,6 +141,7 @@ let visitor = 0;
 async function reset() {
   visitor += 1;
   raffleEmails.length = 0;
+  vehicleEmails.length = 0;
   await sequelize.truncate({ cascade: true, restartIdentity: true });
 }
 
@@ -237,7 +246,7 @@ const numbersOf = (client) =>
   models.RaffleNumber.count({ where: { dni: client.dni, status: "ASSIGNED" } });
 
 module.exports = {
-  enabled, sequelize, models, raffleEmails, load, start, stop, reset, call, token, clientToken,
+  enabled, sequelize, models, raffleEmails, vehicleEmails, load, start, stop, reset, call, token, clientToken,
   inDays, dateOnly, createPlan, createClient, approveDni, createEvent, createSubscription,
   buy, validate, activate, select, bonusesOf, numbersOf,
 };
