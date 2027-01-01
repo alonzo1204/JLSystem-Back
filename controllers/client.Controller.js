@@ -158,7 +158,10 @@ exports.registerClient = async (req, res) => {
       imageUrl,
     });
 
-    await sendVerificationLink(email);
+    // Si el envío falla, la cuenta existe y puede pedir otro enlace
+    await sendVerificationLink(email).catch((error) =>
+      console.error("Error al enviar la verificación:", error)
+    );
 
     return res.json({
       message: "Registro exitoso. Revisa tu correo para verificar tu cuenta.",

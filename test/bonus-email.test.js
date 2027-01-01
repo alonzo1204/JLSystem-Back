@@ -61,3 +61,15 @@ test("sin números todavía, y propaga el fallo del proveedor", async () => {
   await sendSubscriptionBonusEmail(data);
   assert.match(sendMail.mock.calls.at(-1).arguments[0].html, /se asignarán cuando/);
 });
+
+test("la suscripción muestra las fechas en hora de Perú", async () => {
+  sendMail.mock.resetCalls();
+  await sendSubscriptionEmail(
+    { email: "a@example.com", firstName: "Ana", lastName: "Ruiz" },
+    { name: "Plan" },
+    { startAt: "2027-01-21T02:00:00Z", endAt: "2027-02-20T02:00:00Z" }
+  );
+  const { html } = sendMail.mock.calls[0].arguments[0];
+  assert.match(html, /20\/0?1\/2027/);
+  assert.match(html, /19\/0?2\/2027/);
+});

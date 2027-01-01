@@ -20,6 +20,11 @@ const escapeHtml = (value) =>
 const safeUrl = (value) =>
   /^https?:\/\//i.test(String(value ?? "")) ? escapeHtml(value) : "";
 
+// El servidor trabaja en UTC: sin zona, las fechas salen corridas
+const TIME_ZONE = "America/Lima";
+const formatDate = (value) =>
+  new Date(value).toLocaleDateString("es-PE", { timeZone: TIME_ZONE });
+
 const sendVerificationEmail = async (email, token) => {
   const verificationLink = `${process.env.FRONTEND_URL}/verify-email?token=${token}`;
   const mailOptions = {
@@ -51,8 +56,8 @@ const sendSubscriptionEmail = async (client, plan, subscription) => {
         Nuestro equipo validará tu comprobante de pago antes de activar el plan.
       </p>
       
-      <p><b>Fecha de inicio:</b> ${new Date(subscription.startAt).toLocaleDateString()}</p>
-      <p><b>Fecha de fin:</b> ${new Date(subscription.endAt).toLocaleDateString()}</p>
+      <p><b>Fecha de inicio:</b> ${formatDate(subscription.startAt)}</p>
+      <p><b>Fecha de fin:</b> ${formatDate(subscription.endAt)}</p>
       ${safeUrl(subscription.receiptImageUrl)
         ? `<p>Puedes revisar tu comprobante aquí:</p>
              <a href="${safeUrl(subscription.receiptImageUrl)}" target="_blank">Ver comprobante</a>`
@@ -486,6 +491,7 @@ const sendRaffleTicketsEmail = async ({
       new Date().toLocaleString("es-PE", {
         dateStyle: "long",
         timeStyle: "short",
+        timeZone: TIME_ZONE,
       });
 
     // ----------------------------------------

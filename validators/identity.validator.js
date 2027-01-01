@@ -27,6 +27,8 @@ function validatePurchase(body) {
   const dni = String(body?.dni ?? "").trim();
   const email = text(body?.email);
   const paymentImage = text(body?.paymentImage);
+  // "+51 999 999 999" se guarda sin separadores: la columna admite 13 caracteres
+  const phone = String(body?.phone ?? "").replace(/[\s().-]/g, "");
 
   if (!Number.isInteger(eventId) || eventId <= 0) {
     return { error: "Evento inválido." };
@@ -36,6 +38,9 @@ function validatePurchase(body) {
   }
   if (email && !isEmail(email)) {
     return { error: "Correo inválido." };
+  }
+  if (phone.length > 13) {
+    return { error: "Teléfono inválido." };
   }
   if (paymentImage && !isImageUrl(paymentImage)) {
     return { error: "El comprobante no es una imagen válida." };
@@ -48,7 +53,7 @@ function validatePurchase(body) {
       email: email || null,
       firstName: text(body.firstName),
       lastName: text(body.lastName),
-      phone: String(body.phone ?? "").trim(),
+      phone,
       location: text(body.location),
       paymentImage: paymentImage || null,
     },
